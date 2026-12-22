@@ -1,11 +1,11 @@
 // A player's own profile: photo (the only thing they can change), details, record.
-import { sb, state, setView, esc, $, toast, avatar, hydrateAvatars, trackChips, names, forgetName, statusHe } from './core.js';
+import { sb, state, setView, esc, $, toast, avatar, hydrateAvatars, trackChips, names, forgetName, statusHe, byPoints } from './core.js';
 
 // my results over all games, and my place in each event
 export async function myRecord(me) {
   const [{ data: games }, { data: mine }] = await Promise.all([
     sb.from('games').select('white_id, black_id, result').eq('status', 'finished').or(`white_id.eq.${me},black_id.eq.${me}`),
-    sb.from('event_players').select('event_id, rating, games, status').eq('user_id', me).eq('status', 'approved'),
+    sb.from('event_players').select('event_id, points, games, status').eq('user_id', me).eq('status', 'approved'),
   ]);
   const rec = { games: 0, wins: 0, draws: 0, losses: 0, places: {} };
   for (const g of games || []) {
@@ -16,11 +16,11 @@ export async function myRecord(me) {
   }
   const ids = (mine || []).map((r) => r.event_id);
   if (ids.length) {
-    const { data: all } = await sb.from('event_players').select('event_id, user_id, rating, wins').in('event_id', ids).eq('status', 'approved');
+    const { data: all } = await sb.from('event_players').select('event_id, user_id, points, best_streak, wins, losses').in('event_id', ids).eq('status', 'approved');
     for (const id of ids) {
-      const t = (all || []).filter((r) => r.event_id === id).sort((a, b) => b.rating - a.rating || b.wins - a.wins);
+      const t = (all || []).filter((r) => r.event_id === id).sort(byPoints);
       const i = t.findIndex((r) => r.user_id === me);
-      rec.places[id] = { place: i + 1, of: t.length, rating: Math.round(t[i]?.rating ?? 1200), played: (mine.find((m) => m.event_id === id) || {}).games || 0 };
+      rec.places[id] = { place: i + 1, of: t.length, points: t[i]?.points ?? 0, played: (mine.find((m) => m.event_id === id) || {}).games || 0 };
     }
   }
   return rec;
@@ -78,11 +78,11 @@ export async function profileScreen() {
 
       <div class="grid2">
         <div class="card"><h2>האירועים שלי</h2>
-          ${myEvents.length ? `<table><tr><th>אירוע</th><th class="num">מקום</th><th class="num">דירוג סופי</th><th class="num">משחקים</th><th></th></tr>
+          ${myEvents.length ? `<table><tr><th>אירוע</th><th class="num">מקום</th><th class="num">נקודות</th><th class="num">משחקים</th><th></th></tr>
             ${myEvents.map((e) => {
               const r = rec.places[e.id];
               const medal = e.status === 'finished' ? ['🥇', '🥈', '🥉'][r.place - 1] || '' : '';
-              return `<tr><td>${esc(e.title)}${e.status === 'running' ? ' <span class="pill running">עכשיו</span>' : ''}</td><td class="num">${medal} ${r.place}/${r.of}</td><td class="num"><b>${r.rating}</b></td><td class="num">${r.played}</td>
+              return `<tr><td>${esc(e.title)}${e.status === 'running' ? ' <span class="pill running">עכשיו</span>' : ''}</td><td class="num">${medal} ${r.place}/${r.of}</td><td class="num"><b>${r.points}</b></td><td class="num">${r.played}</td>
                 <td><a class="btn small" href="#/event/${e.id}">${e.status === 'finished' ? 'תוצאות' : 'כניסה'}</a></td></tr>`;
             }).join('')}</table>` : '<p class="muted">עוד לא השתתפת באירוע. האירועים הפתוחים מחכים בדף הבית.</p>'}
         </div>

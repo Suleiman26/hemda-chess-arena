@@ -272,3 +272,29 @@ pre.pgn { white-space: pre-wrap; direction: ltr; text-align: left; background: #
 .review-line { margin: 10px 0 0; font-size: 14px; line-height: 1.6; min-height: 1.6em; }
 
 @media (max-width: 600px) { .brand { font-size: 16px; } .top { padding: 8px 10px; } #nav { gap: 2px; } .nav-link { padding: 4px 6px; font-size: 14px; } #logout { padding: 4px 8px; } }
+
+.flame { font-size: 12px; font-weight: 800; color: #ffb35c; white-space: nowrap; }
+.rules { font-size: 14px; color: #c9d4e3; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; display: inline-block; margin: 0 0 12px; }
+
+/* playing: no challenge pop-ups over the board; they come back when the game ends */
+body.in-game #dock { display: none; }
+/* playing on a phone: board edge to edge, one-line player bars, buttons right under the board */
+@media (max-width: 600px) {
+  body.in-game .top { display: none; }
+  body.in-game main { padding: 6px 0 30px; }
+  body.in-game #back { display: none; }
+  body.in-game #view > p:first-child { display: none; }
+  body.in-game .game { gap: 8px; }
+  body.in-game .player { padding: 6px 10px; }
+  body.in-game .player .av { width: 32px !important; height: 32px !important; font-size: 14px; }
+  body.in-game .player .small.muted { display: none; }
+  body.in-game .player .name { font-size: 16px; }
+  body.in-game .clock { font-size: 24px; min-width: 96px; padding: 5px 10px; }
+  body.in-game .side { padding: 0 10px; gap: 8px; }
+  body.in-game #g-actions { order: -1; justify-content: center; }
+  body.in-game #g-actions .btn { flex: 1; min-height: 44px; }
+  body.in-game .banner { padding: 8px 10px; font-size: 15px; }
+  body.in-game .moves { max-height: 96px; }
+}
+.replay[hidden] { display: none; }
+@media (max-width: 600px) { body.in-game .rules { display: none; } }

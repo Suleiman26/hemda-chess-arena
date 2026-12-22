@@ -1,5 +1,5 @@
 // Student screens: the list of events, and an event (standings + my game).
-import { sb, state, setView, esc, $, toast, names, tc, fmtDate, statusHe, termHe, onLeave, syncClock, serverNow, avatar, hydrateAvatars, trackChips } from './core.js';
+import { sb, state, setView, esc, $, toast, names, tc, fmtDate, statusHe, termHe, onLeave, syncClock, serverNow, avatar, hydrateAvatars, trackChips, byPoints, flame } from './core.js';
 import { myRecord } from './profile.js';
 import { mountGame } from './game.js';
 
@@ -41,7 +41,7 @@ export async function homeScreen() {
     return `<section class="hero">
       <div class="hero-live"><span class="dot"></span>מתקיים עכשיו</div>
       <h2 class="hero-title">${esc(e.title)}</h2>
-      <p class="hero-meta">בליץ <span class="tc">${tc(e.base_seconds, e.increment_seconds)}</span>, עוד ${left} דקות. ניצחון על שחקן חזק מעלה את הדירוג יותר.</p>
+      <p class="hero-meta">בליץ <span class="tc">${tc(e.base_seconds, e.increment_seconds)}</span>, עוד ${left} דקות. ניצחון שווה 2 נקודות, ורצף ניצחונות שווה יותר.</p>
       ${cta}
     </section>`;
   };
@@ -82,7 +82,7 @@ export async function homeScreen() {
       const pl2 = rec.places[e.id];
       const medal = pl2 ? ['🥇', '🥈', '🥉'][pl2.place - 1] || '' : '';
       return `<a class="past-row" href="#/event/${e.id}"><span class="past-title">${esc(e.title)}</span>
-        <span class="past-me">${pl2 ? `${medal} מקום ${pl2.place} מתוך ${pl2.of}, דירוג ${pl2.rating}` : 'לא השתתפת'}</span></a>`;
+        <span class="past-me">${pl2 ? `${medal} מקום ${pl2.place} מתוך ${pl2.of}, ${pl2.points} נקודות` : 'לא השתתפת'}</span></a>`;
     }).join('')}</div>` : ''}`);
   hydrateAvatars();
   document.querySelectorAll('[data-join]').forEach((b) => {
@@ -117,14 +117,15 @@ export async function eventScreen(id) {
   if (!ev) return setView('<div class="card">האירוע לא נמצא.</div>');
   setView(`
     <div class="spread"><h1 style="margin:0">${esc(ev.title)}</h1><span id="ev-time" class="muted"></span></div>
-    <p class="muted">בליץ <span class="tc">${tc(ev.base_seconds, ev.increment_seconds)}</span> · ${ev.duration_minutes} דקות · כולם מתחילים מדירוג 1200</p>
+    <p class="muted">בליץ <span class="tc">${tc(ev.base_seconds, ev.increment_seconds)}</span> · ${ev.duration_minutes} דקות</p>
+    <p class="rules">ניצחון 2 נקודות · תיקו 1 · הפסד 0 · ניצחון שני ברצף 3 · שלישי ומעלה 4 🔥</p>
     <div id="me-box"></div>
     <div id="game-area"></div>
     <div class="row toggles" id="toggles" hidden>
-      <button class="btn small" id="t-table">📊 טבלת דירוג</button>
+      <button class="btn small" id="t-table">📊 טבלת הנקודות</button>
       <button class="btn small" id="t-games">♟ המשחקים שלי</button>
     </div>
-    <div class="card" id="table-card"><h2>טבלת דירוג</h2><div class="scroll" id="table"></div></div>
+    <div class="card" id="table-card"><h2>טבלת הנקודות</h2><div class="scroll" id="table"></div></div>
     <div class="card" id="games-card" hidden><h2>המשחקים שלי באירוע</h2><div class="scroll" id="my-games"></div></div>`);
 
   let mine = null;
@@ -147,7 +148,7 @@ export async function eventScreen(id) {
     $('#games-card').hidden = !myGames.length || (playing && !open.games);
     $('#t-table').className = 'btn small' + (open.table ? ' on' : '');
     $('#t-games').className = 'btn small' + (open.games ? ' on' : '');
-    $('#t-table').textContent = (open.table ? 'הסתרת ' : '') + '📊 טבלת דירוג';
+    $('#t-table').textContent = (open.table ? 'הסתרת ' : '') + '📊 טבלת הנקודות';
     $('#t-games').textContent = (open.games ? 'הסתרת ' : '') + '♟ המשחקים שלי';
   }
   let mounted = null; // id of the game on screen
@@ -157,7 +158,7 @@ export async function eventScreen(id) {
     const [{ data: e }, { data: ps }, { data: gs }] = await Promise.all([
       sb.from('events').select('*').eq('id', id).single(),
       sb.from('event_players').select('*').eq('event_id', id).in('status', ['approved', 'pending']),
-      sb.from('games').select('id, white_id, black_id, status, result, termination, ply, white_delta, black_delta').eq('event_id', id).neq('status', 'active').or(`white_id.eq.${me},black_id.eq.${me}`).order('id', { ascending: false }),
+      sb.from('games').select('id, white_id, black_id, status, result, termination, ply, white_points, black_points').eq('event_id', id).neq('status', 'active').or(`white_id.eq.${me},black_id.eq.${me}`).order('id', { ascending: false }),
     ]);
     if (e) ev = e;
     rows = ps || [];
@@ -169,7 +170,7 @@ export async function eventScreen(id) {
   async function render() {
     const n = await names([...rows.map((r) => r.user_id), ...myGames.flatMap((x) => [x.white_id, x.black_id])]);
     $('#my-games').innerHTML = myGames.length
-      ? `<table><tr><th>יריב</th><th>צבע</th><th>תוצאה</th><th class="num">דירוג</th><th class="num">מהלכים</th><th></th></tr>
+      ? `<table><tr><th>יריב</th><th>צבע</th><th>תוצאה</th><th class="num">נקודות</th><th class="num">מהלכים</th><th></th></tr>
         ${myGames.map((x) => {
           const white = x.white_id === me;
           const opp = white ? x.black_id : x.white_id;
@@ -180,17 +181,17 @@ export async function eventScreen(id) {
             else if ((x.result === '1-0') === white) [res, cls] = ['ניצחון', 'win-t'];
             else [res, cls] = ['הפסד', 'loss-t'];
           }
-          const d = x.white_delta == null ? '' : Number(white ? x.white_delta : x.black_delta);
+          const d = x.white_points == null ? '' : Number(white ? x.white_points : x.black_points);
           return `<tr><td>${esc(n[opp].full_name)}</td><td>${white ? '⚪ לבן' : '⚫ שחור'}</td><td class="${cls}"><b>${res}</b> <span class="small muted">${termHe[x.termination] && x.status === 'finished' ? termHe[x.termination] : ''}</span></td>
-            <td class="num">${d === '' ? '' : (d >= 0 ? '+' : '') + d.toFixed(1)}</td><td class="num">${Math.ceil(x.ply / 2)}</td><td><a class="btn small" href="#/game/${x.id}">צפייה</a></td></tr>`;
+            <td class="num">${d === '' ? '' : '+' + d}</td><td class="num">${Math.ceil(x.ply / 2)}</td><td><a class="btn small" href="#/game/${x.id}">צפייה</a></td></tr>`;
         }).join('')}</table>`
       : '';
-    const ranked = rows.filter((r) => r.status === 'approved').sort((a, b) => b.rating - a.rating || b.wins - a.wins || a.games - b.games);
+    const ranked = rows.filter((r) => r.status === 'approved').sort(byPoints);
     const medal = (i) => (ev.status === 'finished' ? ['🥇', '🥈', '🥉'][i] || '' : '');
     $('#table').innerHTML = ranked.length
-      ? `<table><tr><th>#</th><th>שם</th><th class="hide-sm">כיתה</th><th class="num">דירוג</th><th class="num">משחקים</th><th class="num">נ׳</th><th class="num">ת׳</th><th class="num">ה׳</th><th></th></tr>
+      ? `<table><tr><th>#</th><th>שם</th><th class="hide-sm">כיתה</th><th class="num">נקודות</th><th class="num">משחקים</th><th class="num">נ׳</th><th class="num">ת׳</th><th class="num">ה׳</th><th></th></tr>
         ${ranked.map((r, i) => `<tr class="${r.user_id === me ? 'me' : ''}"><td>${i + 1} ${medal(i)}</td><td><span class="name-cell">${avatar(n[r.user_id], 28)}${esc(n[r.user_id].full_name)}</span></td><td class="muted hide-sm">${esc(n[r.user_id].grade)}</td>
-          <td class="num"><b>${Math.round(r.rating)}</b></td><td class="num">${r.games}</td><td class="num">${r.wins}</td><td class="num">${r.draws}</td><td class="num">${r.losses}</td>
+          <td class="num"><b>${r.points}</b>${flame(r.streak)}</td><td class="num">${r.games}</td><td class="num">${r.wins}</td><td class="num">${r.draws}</td><td class="num">${r.losses}</td>
           <td class="small muted">${r.current_game ? '♟ משחק' : ev.status === 'running' && !r.active ? 'בהפסקה' : ''}</td></tr>`).join('')}</table>`
       : '<p class="muted">עוד אין משתתפים רשומים.</p>';
     hydrateAvatars($('#table'));

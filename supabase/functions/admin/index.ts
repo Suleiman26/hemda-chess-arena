@@ -52,7 +52,7 @@ Deno.serve(async (req) => {
         `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:16px;line-height:1.6">
           <p>שלום ${esc(p.full_name)},</p>
           <p>בקשת ההרשמה שלך לתחרות השחמט <b>אושרה</b>.</p>
-          <p>אפשר להיכנס עכשיו עם המייל והסיסמה שבחרת:</p>
+          <p>אפשר להיכנס עכשיו. שם המשתמש שלך הוא השם המלא שכתבת בהרשמה: <b>${esc(p.username || p.full_name)}</b>, והסיסמה היא זו שבחרת.</p>
           <p><a href="${SITE}" style="background:#e3b341;color:#111;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold">כניסה לאתר התחרות</a></p>
           <p>בהצלחה!</p></div>`,
       );
@@ -61,6 +61,14 @@ Deno.serve(async (req) => {
       mailed = 'failed';
     }
     return json({ ok: true, mail: mailed });
+  }
+  // a student forgot the password: the organiser sets a new one and passes it on
+  if (b.action === 'set_password') {
+    const pw = typeof b.password === 'string' ? b.password : '';
+    if (pw.length < 8 || pw.length > 72) return json({ error: 'short' }, 400);
+    const { error } = await db.auth.admin.updateUserById(id, { password: pw });
+    if (error) return json({ error: 'failed' }, 500);
+    return json({ ok: true });
   }
   if (b.action === 'reject') {
     await db.auth.admin.updateUserById(id, { ban_duration: '876000h' });

@@ -137,8 +137,8 @@ export async function hydrateAvatars(root = document) {
   }
 }
 
-export const TRACKS = ['כימיה', 'פיזיקה', 'פיזיקה מחקרית', 'מוח'];
-const TRACK_CLASS = { 'כימיה': 'chem', 'פיזיקה': 'phys', 'פיזיקה מחקרית': 'research', 'מוח': 'brain' };
+export const TRACKS = ['כימיה', 'פיזיקה', 'פיזיקה מחקרית', 'מ״ח'];
+const TRACK_CLASS = { 'כימיה': 'chem', 'פיזיקה': 'phys', 'פיזיקה מחקרית': 'research', 'מ״ח': 'brain' };
 export const trackChips = (tracks) => (tracks || []).map((t) => `<span class="track ${TRACK_CLASS[t] || ''}">${esc(t)}</span>`).join('');
 
 export function pgn(game, n) {
@@ -155,3 +155,7 @@ export function pgn(game, n) {
   (game.san_moves || []).forEach((m, i) => parts.push(i % 2 === 0 ? `${i / 2 + 1}. ${m}` : m));
   return `${head}\n\n${parts.join(' ')} ${res}\n`;
 }
+
+// arena order: points, then longest win streak, most wins, fewest losses
+export const byPoints = (a, b) => b.points - a.points || b.best_streak - a.best_streak || b.wins - a.wins || a.losses - b.losses;
+export const flame = (streak) => (streak >= 2 ? ` <span class="flame" title="רצף של ${streak} ניצחונות: הניצחון הבא שווה 4 נקודות">🔥${streak}</span>` : '');

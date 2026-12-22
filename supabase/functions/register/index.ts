@@ -43,7 +43,7 @@ Deno.serve(async (req) => {
     grade: clean(b.grade, 20),
     teacher: clean(b.teacher, 80),
   };
-  const TRACKS = ['כימיה', 'פיזיקה', 'פיזיקה מחקרית', 'מוח'];
+  const TRACKS = ['כימיה', 'פיזיקה', 'פיזיקה מחקרית', 'מ״ח'];
   const tracks = Array.isArray(b.tracks) ? [...new Set(b.tracks.filter((t) => typeof t === 'string' && TRACKS.includes(t)))] : [];
   const password = typeof b.password === 'string' ? b.password : '';
   const errors: string[] = [];
@@ -63,21 +63,28 @@ Deno.serve(async (req) => {
   const { count } = await admin.from('profiles').select('id', { count: 'exact', head: true }).gte('created_at', since);
   if ((count ?? 0) > 30) return json({ error: 'busy' }, 429);
 
+  // the full name is the username: it must be free
+  const username = f.full_name;
+  const { data: taken } = await admin.from('profiles').select('id').ilike('username', username.replace(/[%_\\]/g, (c) => '\\' + c)).limit(1);
+  if (taken && taken.length) return json({ error: 'name_taken' }, 409);
+  const { data: sameMail } = await admin.from('profiles').select('id').eq('email', f.email).limit(1);
+  if (sameMail && sameMail.length) return json({ error: 'exists' }, 409);
+
+  // sign-in uses an internal address; the student's own email is kept for notices only
   const { data, error } = await admin.auth.admin.createUser({
-    email: f.email,
+    email: `${crypto.randomUUID()}@players.hemda-chess.org`,
     password,
     email_confirm: true,
     ban_duration: '876000h', // blocked until approved
     user_metadata: { full_name: f.full_name },
   });
   if (error || !data.user) {
-    const exists = /already|registered|exists/i.test(error?.message ?? '');
-    return json({ error: exists ? 'exists' : 'failed' }, exists ? 409 : 500);
+    return json({ error: 'failed' }, 500);
   }
-  const { error: pe } = await admin.from('profiles').insert({ id: data.user.id, ...f, tracks });
+  const { error: pe } = await admin.from('profiles').insert({ id: data.user.id, ...f, tracks, username });
   if (pe) {
     await admin.auth.admin.deleteUser(data.user.id);
-    return json({ error: 'failed' }, 500);
+    return json({ error: pe.code === '23505' ? 'name_taken' : 'failed' }, pe.code === '23505' ? 409 : 500);
   }
 
   // tell the organisers that a request is waiting

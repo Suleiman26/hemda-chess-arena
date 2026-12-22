@@ -4,7 +4,7 @@
 import { Chess } from 'chess.js';
 import { Chessground } from '@lichess-org/chessground';
 import { analyseGame, KINDS, ORDER, evalText } from './analysis.js';
-import { sb, state, esc, $, toast, names, serverNow, fmtClock, termHe, tc, onLeave, syncClock, avatar, hydrateAvatars } from './core.js';
+import { sb, state, esc, $, toast, names, serverNow, fmtClock, termHe, tc, onLeave, syncClock, avatar, hydrateAvatars, flame } from './core.js';
 
 function legalDests(chess) {
   const m = new Map();
@@ -48,7 +48,7 @@ export async function mountGame(host, gameId, opts = {}) {
       } catch (e) {}
     }
   };
-  onLeave(destroy);
+  onLeave(() => { document.body.classList.remove('in-game'); destroy(); });
   let g = (await sb.from('games').select('*').eq('id', gameId).single()).data;
   if (!g) {
     host.innerHTML = '<div class="card">המשחק לא נמצא.</div>';
@@ -59,11 +59,11 @@ export async function mountGame(host, gameId, opts = {}) {
   const view = myColor || 'w';
   const opp = view === 'w' ? 'b' : 'w';
   const idOf = (c) => (c === 'w' ? g.white_id : g.black_id);
-  let ratings = {};
+  let ratings = {}; // event points of each player
   async function loadRatings() {
     if (!g.event_id) return;
-    const { data } = await sb.from('event_players').select('user_id, rating').eq('event_id', g.event_id).in('user_id', [g.white_id, g.black_id]);
-    for (const r of data || []) ratings[r.user_id] = Math.round(r.rating);
+    const { data } = await sb.from('event_players').select('user_id, points, streak').eq('event_id', g.event_id).in('user_id', [g.white_id, g.black_id]);
+    for (const r of data || []) ratings[r.user_id] = `${r.points} נק׳${flame(r.streak)}`;
   }
   await loadRatings();
 
@@ -254,6 +254,8 @@ export async function mountGame(host, gameId, opts = {}) {
 
   let confirmResign = 0;
   function renderStatus() {
+    // phone play mode: while I am playing, the page shrinks to board, clocks and buttons
+    document.body.classList.toggle('in-game', g.status === 'active' && !!myColor);
     const s = $('#g-status', host);
     const a = $('#g-actions', host);
     if (g.status === 'active') {
@@ -318,9 +320,9 @@ export async function mountGame(host, gameId, opts = {}) {
       }
       const why = g.status === 'finished' && termHe[g.termination] ? `<div class="small" style="font-weight:600">${termHe[g.termination]}</div>` : '';
       let delta = '';
-      if (myColor && g.status === 'finished' && g.white_delta != null) {
-        const dlt = Number(myColor === 'w' ? g.white_delta : g.black_delta);
-        delta = `<div class="small" style="font-weight:600">דירוג: ${dlt >= 0 ? '+' : ''}${dlt.toFixed(1)}</div>`;
+      if (myColor && g.status === 'finished' && g.white_points != null) {
+        const pts = myColor === 'w' ? g.white_points : g.black_points;
+        delta = `<div class="small" style="font-weight:600">+${pts} ${pts === 1 ? 'נקודה' : 'נקודות'}${pts >= 3 ? ' 🔥 בזכות רצף ניצחונות' : ''}</div>`;
       }
       s.innerHTML = `<div class="banner ${cls}">${text}${why}${delta}</div>${opts.afterText ? `<p class="muted small" style="text-align:center">${opts.afterText}</p>` : ''}`;
       a.innerHTML = '';

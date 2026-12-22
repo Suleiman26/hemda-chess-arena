@@ -6,8 +6,8 @@ export function loginScreen(go) {
     <div class="card narrow">
       <h1>כניסה</h1>
       <form id="login">
-        <label for="email">מייל (שם המשתמש)</label>
-        <input id="email" type="email" autocomplete="username" required>
+        <label for="email">שם משתמש (השם המלא שלך, כמו בהרשמה)</label>
+        <input id="email" type="text" autocomplete="username" required>
         <label for="pw">סיסמה</label>
         <input id="pw" type="password" autocomplete="current-password" required>
         <button class="btn primary wide" type="submit">כניסה</button>
@@ -20,12 +20,24 @@ export function loginScreen(go) {
     const msg = $('#msg');
     msg.className = 'note';
     msg.textContent = 'מתחבר…';
-    const { error } = await sb.auth.signInWithPassword({ email: $('#email').value.trim(), password: $('#pw').value });
+    // students sign in with their full name; the organiser may also use an email
+    const who = $('#email').value.trim();
+    let address = who;
+    if (!who.includes('@')) {
+      const { data, error: e1 } = await sb.rpc('login_address', { p_username: who });
+      if (e1 || !data) {
+        msg.className = 'note bad';
+        msg.textContent = 'הכניסה נכשלה. נסו שוב בעוד רגע.';
+        return;
+      }
+      address = data;
+    }
+    const { error } = await sb.auth.signInWithPassword({ email: address, password: $('#pw').value });
     if (error) {
       msg.className = 'note bad';
       msg.textContent = /banned/i.test(error.message)
         ? 'בקשת ההרשמה שלך עדיין לא אושרה. כשהיא תאושר, יישלח אליך מייל.'
-        : 'המייל או הסיסמה לא נכונים.';
+        : 'השם או הסיסמה לא נכונים. שם המשתמש הוא השם המלא שכתבת בהרשמה.';
       return;
     }
     await loadProfile();
@@ -34,9 +46,9 @@ export function loginScreen(go) {
 }
 
 const FIELDS = [
-  ['full_name', 'שם מלא', 'text', 'name'],
+  ['full_name', 'שם מלא (זה יהיה שם המשתמש שלך)', 'text', 'username'],
   ['phone', 'מספר טלפון', 'tel', 'tel'],
-  ['email', 'מייל (ישמש כשם המשתמש)', 'email', 'email'],
+  ['email', 'מייל (לקבלת הודעה כשההרשמה תאושר)', 'email', 'email'],
   ['school', 'שם בית הספר', 'text', 'organization'],
   ['teacher', 'שם המורה', 'text', 'off'],
 ];
@@ -125,6 +137,7 @@ export function registerScreen() {
       msg.className = 'note bad';
       if (info.error === 'invalid') msg.textContent = 'חסר או לא תקין: ' + info.fields.map((f) => FIELD_ERR[f] || f).join(', ') + '.';
       else if (info.error === 'exists') msg.textContent = 'כבר קיימת בקשה או חשבון עם המייל הזה.';
+      else if (info.error === 'name_taken') msg.textContent = 'כבר רשום משתמש בשם הזה. הוסיפו פרט שיבדיל ביניכם, למשל אות של שם נוסף.';
       else if (info.error === 'busy') msg.textContent = 'יש עומס כרגע. נסו שוב בעוד דקה.';
       else msg.textContent = 'השליחה נכשלה. נסו שוב.';
       return;
@@ -132,7 +145,8 @@ export function registerScreen() {
     if (data?.ok) {
       setView(`<div class="card narrow"><h1>הבקשה נשלחה ✓</h1>
         <p>תודה, ${esc(body.full_name)}. הבקשה שלך הגיעה למארגן התחרות.</p>
-        <p>כשהיא תאושר, יישלח מייל לכתובת <b dir="ltr">${esc(body.email)}</b>, ואז אפשר יהיה להיכנס עם המייל והסיסמה שבחרת.</p>
+        <p>כשהיא תאושר, יישלח מייל לכתובת <b dir="ltr">${esc(body.email)}</b>.</p>
+        <p>שם המשתמש שלך לכניסה: <b>${esc(body.full_name)}</b>, עם הסיסמה שבחרת.</p>
         <a class="btn" href="#/login">לדף הכניסה</a></div>`);
       toast('הבקשה נשלחה');
     }
