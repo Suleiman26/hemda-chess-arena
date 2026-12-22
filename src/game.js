@@ -72,6 +72,13 @@ export async function mountGame(host, gameId, opts = {}) {
         <div class="player" id="p-top"></div>
         <div class="board-wrap" id="board"></div>
         <div class="player" id="p-bottom"></div>
+        <div class="row replay" id="replay" hidden>
+          <button class="btn small" data-r="first" title="התחלה">⏮</button>
+          <button class="btn small" data-r="prev" title="מהלך אחורה">◀</button>
+          <span class="muted small" id="replay-pos"></span>
+          <button class="btn small" data-r="next" title="מהלך קדימה">▶</button>
+          <button class="btn small" data-r="last" title="סוף">⏭</button>
+        </div>
       </div>
       <div class="side">
         <div id="g-status"></div>
@@ -103,7 +110,21 @@ export async function mountGame(host, gameId, opts = {}) {
   later(() => cg.destroy());
 
   const myTurn = () => g.status === 'active' && myColor && chess.turn() === myColor;
+  // in a finished game the board can step through the moves (null = final position)
+  let shown = null;
+  function showPly(i) {
+    const total = chess.history().length;
+    shown = i == null || i >= total ? null : Math.max(0, i);
+    if (shown == null) return syncBoard();
+    const c = new Chess();
+    const sans = chess.history();
+    let last;
+    for (let k = 0; k < shown; k++) last = c.move(sans[k]);
+    cg.set({ fen: c.fen(), lastMove: last ? [last.from, last.to] : undefined, check: c.inCheck(), movable: { color: undefined, dests: new Map() } });
+    renderMoves();
+  }
   function syncBoard() {
+    if (shown != null && g.status !== 'active') return showPly(shown);
     const hist = chess.history({ verbose: true });
     const last = hist[hist.length - 1];
     cg.set({
@@ -148,12 +169,18 @@ export async function mountGame(host, gameId, opts = {}) {
 
   function renderMoves() {
     const sans = chess.history();
+    const over = g.status !== 'active';
+    const cur = shown == null ? sans.length : shown;
+    const cell = (k) => (sans[k] ? `<span class="m${over ? ' pick' : ''}${over && cur === k + 1 ? ' on' : ''}" data-i="${k + 1}">${esc(sans[k])}</span>` : '<span class="m"></span>');
     let html = '';
-    for (let i = 0; i < sans.length; i += 2)
-      html += `<div><span class="n">${i / 2 + 1}.</span><span class="m">${esc(sans[i])}</span><span class="m">${esc(sans[i + 1] || '')}</span></div>`;
+    for (let i = 0; i < sans.length; i += 2) html += `<div><span class="n">${i / 2 + 1}.</span>${cell(i)}${cell(i + 1)}</div>`;
     const box = $('#moves', host);
     box.innerHTML = html || '<span class="muted">עוד אין מהלכים</span>';
-    box.scrollTop = box.scrollHeight;
+    if (shown == null) box.scrollTop = box.scrollHeight;
+    if (over) box.querySelectorAll('[data-i]').forEach((el) => (el.onclick = () => showPly(+el.dataset.i)));
+    const rp = $('#replay', host);
+    rp.hidden = !over || !sans.length;
+    $('#replay-pos', host).textContent = over ? `${cur} / ${sans.length}` : '';
   }
 
   function playerHtml(c) {
@@ -306,6 +333,14 @@ export async function mountGame(host, gameId, opts = {}) {
   later(() => clearInterval(poll));
   if (!state.serverOffset) syncClock();
 
+  $('#replay', host).addEventListener('click', (e) => {
+    const b = e.target.closest('[data-r]');
+    if (!b) return;
+    const total = chess.history().length;
+    const cur = shown == null ? total : shown;
+    const to = { first: 0, prev: cur - 1, next: cur + 1, last: total }[b.dataset.r];
+    showPly(to);
+  });
   renderPlayers();
   syncBoard();
   renderStatus();

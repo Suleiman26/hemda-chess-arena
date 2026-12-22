@@ -136,11 +136,13 @@ async function events(body) {
 
 async function eventDetail(body, id) {
   const load = async () => {
-    const [{ data: e }, { data: ps }, { data: gs }] = await Promise.all([
+    const [{ data: e }, { data: ps }, { data: gs }, { data: pres }] = await Promise.all([
       sb.from('events').select('*').eq('id', id).single(),
       sb.from('event_players').select('*').eq('event_id', id),
       sb.from('games').select('*').eq('event_id', id).order('id', { ascending: false }),
+      sb.from('event_presence').select('user_id, seen_at').eq('event_id', id),
     ]);
+    const seen = Object.fromEntries((pres || []).map((r) => [r.user_id, new Date(r.seen_at).getTime()]));
     if (!e) return (body.innerHTML = '<div class="card">האירוע לא נמצא.</div>');
     const n = await names([...(ps || []).map((p) => p.user_id), ...(gs || []).flatMap((g) => [g.white_id, g.black_id])]);
     const approved = (ps || []).filter((p) => p.status === 'approved').sort((a, b) => b.rating - a.rating || b.wins - a.wins);
@@ -162,7 +164,7 @@ async function eventDetail(body, id) {
       <div class="grid2">
         <div class="card"><h2>טבלת דירוג (${approved.length})</h2><div class="scroll"><table><tr><th>#</th><th>שם</th><th class="num">דירוג</th><th class="num">נ׳</th><th class="num">ת׳</th><th class="num">ה׳</th><th></th></tr>
           ${approved.map((p, i) => `<tr><td>${i + 1}</td><td>${esc(n[p.user_id].full_name)}<div class="small muted">${esc(n[p.user_id].school)}</div></td><td class="num"><b>${Math.round(p.rating)}</b></td>
-            <td class="num">${p.wins}</td><td class="num">${p.draws}</td><td class="num">${p.losses}</td><td class="small muted">${p.current_game ? '♟' : e.status === 'running' ? (!p.active ? 'בהפסקה' : p.seen_at && new Date(p.seen_at) > Date.now() - 40000 ? 'ממתין' : 'לא מחובר') : ''}</td></tr>`).join('')}</table></div></div>
+            <td class="num">${p.wins}</td><td class="num">${p.draws}</td><td class="num">${p.losses}</td><td class="small muted">${p.current_game ? '♟' : e.status === 'running' ? (!p.active ? 'בהפסקה' : seen[p.user_id] > Date.now() - 40000 ? 'ממתין' : 'לא מחובר') : ''}</td></tr>`).join('')}</table></div></div>
         <div class="card"><h2>משחקים</h2>
           ${active.length ? `<h3>עכשיו (${active.length})</h3>${active.map((g) => `<div class="spread small"><span>${esc(n[g.white_id].full_name)} – ${esc(n[g.black_id].full_name)} · ${g.ply} מהלכים</span><a class="btn small" href="#/game/${g.id}">צפייה</a></div>`).join('')}` : ''}
           <h3>הסתיימו (${done.length})</h3>${done.slice(0, 40).map((g) => `<div class="spread small" style="margin-bottom:4px"><span>${esc(n[g.white_id].full_name)} <b class="tc">${g.result || '–'}</b> ${esc(n[g.black_id].full_name)} <span class="muted">${termHe[g.termination] || ''}</span></span><a class="btn small" href="#/admin/games/${g.id}">מהלכים</a></div>`).join('') || '<p class="muted small">עוד אין.</p>'}

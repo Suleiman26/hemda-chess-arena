@@ -115,3 +115,12 @@ pre.pgn { white-space: pre-wrap; direction: ltr; text-align: left; background: #
 .toast.bad { border-color: var(--red); }
 
 @media (max-width: 600px) { .hide-sm { display: none; } th, td { padding: 7px 4px; } }
+.replay { justify-content: center; margin-top: 6px; }
+.replay .btn { min-width: 44px; font-size: 16px; }
+.moves .pick { cursor: pointer; border-radius: 4px; padding: 0 3px; }
+.moves .pick:hover { background: #222b3a; }
+.moves .on { background: var(--gold); color: #17130a; }
+.toggles { margin: 10px 0 0; }
+.win-t { color: #7fe0a3; }
+.loss-t { color: #ff9b94; }
+.toggles .btn.on { background: var(--gold); color: #17130a; border-color: var(--gold); }
