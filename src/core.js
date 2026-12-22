@@ -99,18 +99,47 @@ export const termHe = {
   'black did not move': 'השחור לא שיחק בזמן',
 };
 
-// names of players by id (only name and school are visible to students)
+// what players may see about each other: name, grade, photo
 const nameCache = new Map();
-export async function names(ids) {
-  const need = [...new Set(ids)].filter((id) => id && !nameCache.has(id));
+export async function names(ids, fresh = false) {
+  const need = [...new Set(ids)].filter((id) => id && (fresh || !nameCache.has(id)));
   if (need.length) {
-    const { data } = await sb.from('players').select('id, full_name, school').in('id', need);
+    const { data } = await sb.from('players').select('id, full_name, grade, avatar_path').in('id', need);
     for (const p of data || []) nameCache.set(p.id, p);
   }
   const out = {};
-  for (const id of ids) out[id] = nameCache.get(id) || { full_name: '—', school: '' };
+  for (const id of ids) out[id] = nameCache.get(id) || { id, full_name: '—', grade: '', avatar_path: null };
   return out;
 }
+export const forgetName = (id) => nameCache.delete(id);
+
+// ---------- photos ----------
+// Photos are private: the page asks for short-lived links, in one batch.
+const urlCache = new Map();
+export function avatar(p, size = 36) {
+  const name = (p && p.full_name) || '?';
+  let hue = 0;
+  for (const ch of name) hue = (hue * 31 + ch.charCodeAt(0)) % 360;
+  const inner = p && p.avatar_path ? `<img data-avatar="${esc(p.avatar_path)}" alt="">` : `<span>${esc(name.trim()[0] || '?')}</span>`;
+  return `<span class="av" style="--s:${size}px;--h:${hue}">${inner}</span>`;
+}
+export async function hydrateAvatars(root = document) {
+  const imgs = [...root.querySelectorAll('img[data-avatar]')];
+  const need = [...new Set(imgs.map((i) => i.dataset.avatar))].filter((p) => !urlCache.has(p));
+  if (need.length) {
+    const { data } = await sb.storage.from('avatars').createSignedUrls(need, 3600);
+    for (const r of data || []) if (r.signedUrl) urlCache.set(r.path, r.signedUrl);
+  }
+  for (const i of imgs) {
+    const u = urlCache.get(i.dataset.avatar);
+    if (u) i.src = u;
+    else i.replaceWith(Object.assign(document.createElement('span'), { textContent: '?' }));
+  }
+}
+
+export const TRACKS = ['כימיה', 'פיזיקה', 'פיזיקה מחקרית', 'מוח'];
+const TRACK_CLASS = { 'כימיה': 'chem', 'פיזיקה': 'phys', 'פיזיקה מחקרית': 'research', 'מוח': 'brain' };
+export const trackChips = (tracks) => (tracks || []).map((t) => `<span class="track ${TRACK_CLASS[t] || ''}">${esc(t)}</span>`).join('');
 
 export function pgn(game, n) {
   const res = game.result || '*';

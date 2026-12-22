@@ -1,5 +1,5 @@
 // Login and registration request screens.
-import { sb, setView, esc, $, toast, loadProfile } from './core.js';
+import { sb, setView, esc, $, toast, loadProfile, TRACKS } from './core.js';
 
 export function loginScreen(go) {
   setView(`
@@ -38,7 +38,6 @@ const FIELDS = [
   ['phone', 'מספר טלפון', 'tel', 'tel'],
   ['email', 'מייל (ישמש כשם המשתמש)', 'email', 'email'],
   ['school', 'שם בית הספר', 'text', 'organization'],
-  ['grade', 'כיתה', 'text', 'off'],
   ['teacher', 'שם המורה', 'text', 'off'],
 ];
 const FIELD_ERR = {
@@ -47,6 +46,7 @@ const FIELD_ERR = {
   email: 'מייל תקין',
   school: 'שם בית ספר',
   grade: 'כיתה',
+  tracks: 'מגמה (אחת או שתיים)',
   teacher: 'שם המורה',
   password: 'סיסמה של 8 תווים לפחות',
   consent: 'אישור תנאי השמירה של המידע',
@@ -59,6 +59,11 @@ export function registerScreen() {
       <p class="muted small">הבקשה תגיע למארגן התחרות. אחרי שהוא יאשר אותה, יישלח אליך מייל ואפשר יהיה להיכנס.</p>
       <form id="reg" novalidate>
         ${FIELDS.map(([k, l, t, ac]) => `<label for="${k}">${l}</label><input id="${k}" type="${t}" autocomplete="${ac}" required>`).join('')}
+        <label for="grade">כיתה</label>
+        <select id="grade" required><option value="">בחירת כיתה</option>${['ז', 'ח', 'ט', 'י', 'יא', 'יב'].map((g) => `<option>${g}</option>`).join('')}</select>
+        <fieldset class="tracks-pick"><legend>מגמה <span class="muted">(אפשר לסמן עד שתיים)</span></legend>
+          ${TRACKS.map((t) => `<label class="track-opt"><input type="checkbox" name="track" value="${t}"><span>${t}</span></label>`).join('')}
+        </fieldset>
         <label for="password">סיסמה (8 תווים לפחות)</label>
         <input id="password" type="password" autocomplete="new-password" minlength="8" required>
         <label for="password2">אימות סיסמה</label>
@@ -70,10 +75,25 @@ export function registerScreen() {
       </form>
       <p class="muted small" style="margin-top:16px">כבר יש לך חשבון? <a href="#/login">כניסה</a></p>
     </div>`);
+  // at most two tracks: the others are disabled once two are chosen
+  const boxes = [...document.querySelectorAll('input[name=track]')];
+  boxes.forEach((b) =>
+    b.addEventListener('change', () => {
+      const n = boxes.filter((x) => x.checked).length;
+      boxes.forEach((x) => (x.disabled = !x.checked && n >= 2));
+    }),
+  );
   $('#reg').onsubmit = async (e) => {
     e.preventDefault();
     const msg = $('#msg');
     const body = Object.fromEntries(FIELDS.map(([k]) => [k, $('#' + k).value.trim()]));
+    body.grade = $('#grade').value;
+    body.tracks = boxes.filter((x) => x.checked).map((x) => x.value);
+    if (!body.grade || !body.tracks.length) {
+      msg.className = 'note bad';
+      msg.textContent = !body.grade ? 'צריך לבחור כיתה.' : 'צריך לסמן מגמה אחת לפחות.';
+      return;
+    }
     body.password = $('#password').value;
     body.consent = $('#consent').checked;
     if (!body.consent) {

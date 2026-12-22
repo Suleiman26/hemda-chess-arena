@@ -1,6 +1,17 @@
--- Game logic that must not run in the browser: clocks, results, ratings, pairing,
--- and the actions players and the organiser may call (each checks who is calling).
--- (Exported from the live database.)
+-- All database functions (game logic, pairing, duels, player and organiser actions),
+-- exported from the live database. Tables: 001_schema.sql and 004_more_tables.sql.
+
+CREATE OR REPLACE FUNCTION public.admin_clear_avatar(p_user uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+begin
+  perform public.require_admin();
+  update public.players set avatar_path = null where id = p_user;
+end $function$
+;
 
 CREATE OR REPLACE FUNCTION public.admin_create_game(p_white uuid, p_black uuid, p_base integer, p_inc integer)
  RETURNS bigint
@@ -15,8 +26,8 @@ begin
   if (select count(*) from public.profiles where id in (p_white, p_black) and status = 'approved') <> 2 then
     raise exception 'players not approved';
   end if;
-  insert into public.games (white_id, black_id, base_ms, inc_ms, white_ms, black_ms)
-    values (p_white, p_black, p_base * 1000, p_inc * 1000, p_base * 1000, p_base * 1000)
+  insert into public.games (kind, white_id, black_id, base_ms, inc_ms, white_ms, black_ms)
+    values ('admin', p_white, p_black, p_base * 1000, p_inc * 1000, p_base * 1000, p_base * 1000)
     returning id into gid;
   return gid;
 end $function$
@@ -101,6 +112,34 @@ begin
 end $function$
 ;
 
+CREATE OR REPLACE FUNCTION public.answer_challenge(p_id bigint, p_accept boolean)
+ RETURNS bigint
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare me uuid := public.require_approved(); c public.challenges; gid bigint; w boolean;
+begin
+  select * into c from public.challenges where id = p_id for update;
+  if not found or c.to_id <> me then raise exception 'not yours'; end if;
+  if c.status <> 'pending' or c.created_at < now() - interval '5 minutes' then
+    update public.challenges set status = 'expired', decided_at = now() where id = p_id and status = 'pending';
+    return null;
+  end if;
+  if not p_accept then
+    update public.challenges set status = 'declined', decided_at = now() where id = p_id;
+    return null;
+  end if;
+  w := random() < 0.5;
+  insert into public.games (event_id, kind, white_id, black_id, base_ms, inc_ms, white_ms, black_ms)
+    values (null, 'duel', (case when w then c.from_id else c.to_id end), (case when w then c.to_id else c.from_id end),
+      c.base_seconds * 1000, c.increment_seconds * 1000, c.base_seconds * 1000, c.base_seconds * 1000)
+    returning id into gid;
+  update public.challenges set status = 'accepted', decided_at = now(), game_id = gid where id = p_id;
+  return gid;
+end $function$
+;
+
 CREATE OR REPLACE FUNCTION public.apply_move(p_game bigint, p_user uuid, p_ply integer, p_uci text, p_san text, p_fen text, p_end_result text, p_end_term text)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -142,6 +181,18 @@ begin
 end $function$
 ;
 
+CREATE OR REPLACE FUNCTION public.cancel_challenge(p_id bigint)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare me uuid := public.require_approved();
+begin
+  update public.challenges set status = 'cancelled', decided_at = now() where id = p_id and from_id = me and status = 'pending';
+end $function$
+;
+
 CREATE OR REPLACE FUNCTION public.check_game(p_game bigint)
  RETURNS void
  LANGUAGE plpgsql
@@ -167,7 +218,7 @@ declare
 begin
   select * into g from public.games where id = p_game;
   if not found or g.status <> 'active' then return; end if;
-  wait := (case when g.event_id is null then interval '5 minutes' else interval '30 seconds' end);
+  wait := (case g.kind when 'event' then interval '30 seconds' when 'duel' then interval '1 minute' else interval '5 minutes' end);
   if g.ply = 0 and g.created_at < now() - wait then
     perform public.finish_game(p_game, null, 'white did not move');
     update public.event_players set active = false where event_id = g.event_id and user_id = g.white_id;
@@ -243,6 +294,26 @@ begin
 end $function$
 ;
 
+CREATE OR REPLACE FUNCTION public.is_admin()
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select coalesce((select is_admin from public.profiles where id = auth.uid()), false)
+$function$
+;
+
+CREATE OR REPLACE FUNCTION public.is_approved()
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select coalesce((select status = 'approved' from public.profiles where id = auth.uid()), false)
+$function$
+;
+
 CREATE OR REPLACE FUNCTION public.join_event(p_event bigint)
  RETURNS text
  LANGUAGE plpgsql
@@ -308,17 +379,19 @@ begin
   select * into e from public.events where id = p_event for update;
   if not found or e.status <> 'running' or now() >= e.ends_at then return; end if;
   loop
-    select * into p from public.event_players
-      where event_id = p_event and status = 'approved' and active and current_game is null
-        and seen_at > now() - interval '40 seconds' and free_since <= now() - interval '2 seconds'
-      order by free_since, random() limit 1;
+    select ep.* into p from public.event_players ep
+      join public.event_presence pr on pr.event_id = ep.event_id and pr.user_id = ep.user_id
+      where ep.event_id = p_event and ep.status = 'approved' and ep.active and ep.current_game is null
+        and pr.seen_at > now() - interval '40 seconds' and ep.free_since <= now() - interval '2 seconds'
+      order by ep.free_since, random() limit 1;
     exit when not found;
-    select * into q from public.event_players
-      where event_id = p_event and status = 'approved' and active and current_game is null
-        and seen_at > now() - interval '40 seconds' and free_since <= now() - interval '2 seconds'
-        and user_id <> p.user_id
-      order by abs(rating - p.rating)
-        + (case when user_id = p.last_opponent or last_opponent = p.user_id then 1000 else 0 end),
+    select ep.* into q from public.event_players ep
+      join public.event_presence pr on pr.event_id = ep.event_id and pr.user_id = ep.user_id
+      where ep.event_id = p_event and ep.status = 'approved' and ep.active and ep.current_game is null
+        and pr.seen_at > now() - interval '40 seconds' and ep.free_since <= now() - interval '2 seconds'
+        and ep.user_id <> p.user_id
+      order by abs(ep.rating - p.rating)
+        + (case when ep.user_id = p.last_opponent or ep.last_opponent = p.user_id then 1000 else 0 end),
         random()
       limit 1;
     exit when not found;
@@ -351,8 +424,9 @@ CREATE OR REPLACE FUNCTION public.ping(p_event bigint DEFAULT NULL::bigint)
 AS $function$
 declare me uuid := public.require_approved();
 begin
-  if p_event is not null then
-    update public.event_players set seen_at = now() where event_id = p_event and user_id = me;
+  if p_event is not null and exists (select 1 from public.event_players where event_id = p_event and user_id = me) then
+    insert into public.event_presence (event_id, user_id, seen_at) values (p_event, me, now())
+      on conflict (event_id, user_id) do update set seen_at = now();
     perform public.pair_event(p_event);
   end if;
   return now();
@@ -401,6 +475,28 @@ begin
 end $function$
 ;
 
+CREATE OR REPLACE FUNCTION public.send_challenge(p_to uuid, p_base integer, p_inc integer)
+ RETURNS bigint
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare me uuid := public.require_approved(); cid bigint;
+begin
+  if p_to = me then raise exception 'self'; end if;
+  if not exists (select 1 from public.profiles where id = p_to and status = 'approved') then raise exception 'no player'; end if;
+  if p_base not between 60 and 1800 or p_inc not between 0 and 30 then raise exception 'bad time'; end if;
+  -- no flooding: one open challenge per pair, at most 3 open at a time
+  if exists (select 1 from public.challenges where status = 'pending' and created_at > now() - interval '5 minutes'
+      and ((from_id = me and to_id = p_to) or (from_id = p_to and to_id = me))) then raise exception 'already'; end if;
+  if (select count(*) from public.challenges where from_id = me and status = 'pending' and created_at > now() - interval '5 minutes') >= 3 then
+    raise exception 'too many';
+  end if;
+  insert into public.challenges (from_id, to_id, base_seconds, increment_seconds) values (me, p_to, p_base, p_inc) returning id into cid;
+  return cid;
+end $function$
+;
+
 CREATE OR REPLACE FUNCTION public.set_active(p_event bigint, p_active boolean)
  RETURNS void
  LANGUAGE plpgsql
@@ -409,9 +505,24 @@ CREATE OR REPLACE FUNCTION public.set_active(p_event bigint, p_active boolean)
 AS $function$
 declare me uuid := public.require_approved();
 begin
-  update public.event_players set active = p_active, free_since = (case when p_active then now() else free_since end),
-    seen_at = now() where event_id = p_event and user_id = me;
+  update public.event_players set active = p_active, free_since = (case when p_active then now() else free_since end)
+    where event_id = p_event and user_id = me;
+  insert into public.event_presence (event_id, user_id, seen_at) values (p_event, me, now())
+    on conflict (event_id, user_id) do update set seen_at = now();
   if p_active then perform public.pair_event(p_event); end if;
+end $function$
+;
+
+CREATE OR REPLACE FUNCTION public.set_my_avatar(p_path text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare me uuid := public.require_approved();
+begin
+  if p_path is not null and split_part(p_path, '/', 1) <> me::text then raise exception 'bad path'; end if;
+  update public.players set avatar_path = p_path where id = me;
 end $function$
 ;
 
@@ -426,6 +537,8 @@ begin
   for r in select id from public.games where status = 'active' loop
     perform public.check_game_internal(r.id);
   end loop;
+  update public.challenges set status = 'expired', decided_at = now()
+    where status = 'pending' and created_at < now() - interval '5 minutes';
   for r in select id, ends_at from public.events where status = 'running' loop
     if now() >= r.ends_at then
       if not exists (select 1 from public.games where event_id = r.id and status = 'active') then

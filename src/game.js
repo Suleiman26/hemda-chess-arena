@@ -3,7 +3,8 @@
 // follows the server through a live subscription (with a slow poll as a backup).
 import { Chess } from 'chess.js';
 import { Chessground } from '@lichess-org/chessground';
-import { sb, state, esc, $, toast, names, serverNow, fmtClock, termHe, tc, onLeave, syncClock } from './core.js';
+import { analyseGame, KINDS, ORDER, evalText } from './analysis.js';
+import { sb, state, esc, $, toast, names, serverNow, fmtClock, termHe, tc, onLeave, syncClock, avatar, hydrateAvatars } from './core.js';
 
 function legalDests(chess) {
   const m = new Map();
@@ -70,7 +71,7 @@ export async function mountGame(host, gameId, opts = {}) {
     <div class="game">
       <div>
         <div class="player" id="p-top"></div>
-        <div class="board-wrap" id="board"></div>
+        <div class="board-wrap" id="bw"><div id="board" class="board-el"></div><div class="sq-layer" id="sq-layer"></div></div>
         <div class="player" id="p-bottom"></div>
         <div class="row replay" id="replay" hidden>
           <button class="btn small" data-r="first" title="התחלה">⏮</button>
@@ -82,6 +83,7 @@ export async function mountGame(host, gameId, opts = {}) {
       </div>
       <div class="side">
         <div id="g-status"></div>
+        <div id="review"></div>
         <div class="card" style="margin:0">
           <div class="spread"><b>מהלכים</b><span class="muted small">${tc(g.base_ms / 1000, g.inc_ms / 1000)}</span></div>
           <div class="moves" id="moves"></div>
@@ -112,6 +114,27 @@ export async function mountGame(host, gameId, opts = {}) {
   const myTurn = () => g.status === 'active' && myColor && chess.turn() === myColor;
   // in a finished game the board can step through the moves (null = final position)
   let shown = null;
+  let review = null; // result of the engine review
+  function drawReview(k) {
+    const layer = $('#sq-layer', host);
+    layer.innerHTML = '';
+    cg.setAutoShapes([]);
+    const line = $('#review-line', host);
+    if (line) line.innerHTML = '';
+    if (!review || k < 1) return;
+    const m = review.moves[k - 1];
+    if (!m) return;
+    const f = m.uci.charCodeAt(2) - 97;
+    const r = +m.uci[3] - 1;
+    const x = view === 'w' ? f : 7 - f;
+    const y = view === 'w' ? 7 - r : r;
+    layer.innerHTML = `<i class="mk big ${m.kind}" style="left:calc(${(x + 1) * 12.5}% - 15px);top:calc(${y * 12.5}% - 9px)">${KINDS[m.kind].sym}</i>`;
+    if (['inaccuracy', 'mistake', 'blunder'].includes(m.kind) && m.best) cg.setAutoShapes([{ orig: m.best.slice(0, 2), dest: m.best.slice(2, 4), brush: 'green' }]);
+    if (line)
+      line.innerHTML = `<i class="mk ${m.kind}">${KINDS[m.kind].sym}</i> <b>${esc(m.san)}</b> ${KINDS[m.kind].he}: ${KINDS[m.kind].desc}.
+        ${m.bestSan && ['inaccuracy', 'mistake', 'blunder'].includes(m.kind) ? ` המהלך הטוב ביותר היה <b dir="ltr">${esc(m.bestSan)}</b> (החץ הירוק).` : ''}
+        <span class="muted">הערכה: <span dir="ltr">${evalText(m.evalAfter)}</span></span>`;
+  }
   function showPly(i) {
     const total = chess.history().length;
     shown = i == null || i >= total ? null : Math.max(0, i);
@@ -122,6 +145,7 @@ export async function mountGame(host, gameId, opts = {}) {
     for (let k = 0; k < shown; k++) last = c.move(sans[k]);
     cg.set({ fen: c.fen(), lastMove: last ? [last.from, last.to] : undefined, check: c.inCheck(), movable: { color: undefined, dests: new Map() } });
     renderMoves();
+    drawReview(shown);
   }
   function syncBoard() {
     if (shown != null && g.status !== 'active') return showPly(shown);
@@ -138,13 +162,14 @@ export async function mountGame(host, gameId, opts = {}) {
       },
     });
     renderMoves();
+    if (g.status !== 'active') drawReview(chess.history().length);
   }
 
   async function onUserMove(from, to) {
     if (!myTurn() || pending) return syncBoard();
     let promotion;
     const piece = chess.get(from);
-    if (piece && piece.type === 'p' && (to[1] === '8' || to[1] === '1')) promotion = await pickPromotion($('#board', host), myColor);
+    if (piece && piece.type === 'p' && (to[1] === '8' || to[1] === '1')) promotion = await pickPromotion($('#bw', host), myColor);
     let mv;
     try {
       mv = chess.move({ from, to, promotion });
@@ -171,7 +196,8 @@ export async function mountGame(host, gameId, opts = {}) {
     const sans = chess.history();
     const over = g.status !== 'active';
     const cur = shown == null ? sans.length : shown;
-    const cell = (k) => (sans[k] ? `<span class="m${over ? ' pick' : ''}${over && cur === k + 1 ? ' on' : ''}" data-i="${k + 1}">${esc(sans[k])}</span>` : '<span class="m"></span>');
+    const badge = (k) => (review && review.moves[k] ? `<i class="mk ${review.moves[k].kind}" title="${KINDS[review.moves[k].kind].he}">${KINDS[review.moves[k].kind].sym}</i>` : '');
+    const cell = (k) => (sans[k] ? `<span class="m${over ? ' pick' : ''}${over && cur === k + 1 ? ' on' : ''}" data-i="${k + 1}">${esc(sans[k])}${badge(k)}</span>` : '<span class="m"></span>');
     let html = '';
     for (let i = 0; i < sans.length; i += 2) html += `<div><span class="n">${i / 2 + 1}.</span>${cell(i)}${cell(i + 1)}</div>`;
     const box = $('#moves', host);
@@ -187,11 +213,12 @@ export async function mountGame(host, gameId, opts = {}) {
     const id = idOf(c);
     const r = ratings[id] != null ? `<span class="rating">(${ratings[id]})</span>` : '';
     const you = id === me ? ' <span class="muted small">(את/ה)</span>' : '';
-    return `<div><span class="name">${c === 'w' ? '⚪' : '⚫'} ${esc(n[id].full_name)}</span>${r}${you}</div><div class="clock" id="clock-${c}"></div>`;
+    return `<div class="pl-id">${avatar(n[id], 40)}<div><span class="name">${esc(n[id].full_name)}</span>${r}${you}<div class="small muted">${c === 'w' ? 'לבן' : 'שחור'}${n[id].grade ? ', כיתה ' + esc(n[id].grade) : ''}</div></div></div><div class="clock" id="clock-${c}"></div>`;
   }
   function renderPlayers() {
     $('#p-top', host).innerHTML = playerHtml(opp);
     $('#p-bottom', host).innerHTML = playerHtml(view);
+    hydrateAvatars(host);
   }
 
   // remaining time of a side right now, as the server counts it
@@ -297,7 +324,54 @@ export async function mountGame(host, gameId, opts = {}) {
       }
       s.innerHTML = `<div class="banner ${cls}">${text}${why}${delta}</div>${opts.afterText ? `<p class="muted small" style="text-align:center">${opts.afterText}</p>` : ''}`;
       a.innerHTML = '';
+      renderReview();
     }
+  }
+
+  // ---------- engine review ----------
+  let reviewing = false;
+  function renderReview() {
+    const box = $('#review', host);
+    if (!box) return;
+    if (g.status === 'active' || g.san_moves.length < 2) return (box.innerHTML = '');
+    if (!review) {
+      box.innerHTML = reviewing
+        ? `<div class="review-card"><b>Stockfish מנתח את המשחק…</b><div class="progress"><span id="rv-bar"></span></div><div class="small muted" id="rv-txt"></div></div>`
+        : `<button class="btn review-btn" id="rv-go">🔍 ניתוח המשחק</button>`;
+      const go = $('#rv-go', host);
+      if (go)
+        go.onclick = async () => {
+          reviewing = true;
+          renderReview();
+          try {
+            review = await analyseGame(g.id, g.san_moves, (i, total) => {
+              const bar = $('#rv-bar', host);
+              if (bar) bar.style.width = (100 * i) / total + '%';
+              const t = $('#rv-txt', host);
+              if (t) t.textContent = `עמדה ${i} מתוך ${total}`;
+            });
+          } catch (e) {
+            console.error(e);
+            toast('הניתוח נכשל. נסו שוב.', true);
+          }
+          reviewing = false;
+          renderReview();
+          showPly(1);
+        };
+      return;
+    }
+    const col = (c) => {
+      const id = idOf(c);
+      return `<div class="rv-col"><div class="rv-who">${avatar(n[id], 28)}<b>${esc(n[id].full_name)}</b></div>
+        <div class="rv-acc"><b>${review.accuracy[c] ?? '—'}</b><span>דיוק</span></div>
+        ${ORDER.map((k) => `<div class="rv-row"><i class="mk ${k}">${KINDS[k].sym}</i><span>${KINDS[k].he}</span><b>${review.counts[c][k]}</b></div>`).join('')}</div>`;
+    };
+    box.innerHTML = `<div class="review-card"><h3 style="margin:0 0 8px">ניתוח המשחק</h3><div class="rv-cols">${col('w')}${col('b')}</div>
+      <p class="review-line" id="review-line"></p>
+      <p class="small muted" style="margin:6px 0 0">לחצו על מהלך ברשימה או השתמשו בחצים מתחת ללוח כדי לעבור על המשחק.</p></div>`;
+    hydrateAvatars(box);
+    renderMoves();
+    drawReview(shown == null ? chess.history().length : shown);
   }
 
   let ended = g.status !== 'active';

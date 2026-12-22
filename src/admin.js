@@ -1,5 +1,5 @@
 // Organiser page: registration requests, participants, events, games, statistics.
-import { sb, setView, esc, $, toast, names, tc, fmtDate, statusHe, termHe, pgn, onLeave } from './core.js';
+import { sb, setView, esc, $, toast, names, tc, fmtDate, statusHe, termHe, pgn, onLeave, avatar, hydrateAvatars, trackChips, forgetName } from './core.js';
 
 const TABS = [
   ['requests', 'בקשות הרשמה'],
@@ -30,8 +30,8 @@ export async function adminScreen(tab = 'requests', arg) {
 async function requests(body) {
   const { data } = await sb.from('profiles').select('*').eq('status', 'pending').order('created_at');
   body.innerHTML = `<div class="card"><h2>בקשות שממתינות לאישור</h2>
-    ${data?.length ? `<div class="scroll"><table><tr><th>שם</th><th>בית ספר</th><th>כיתה</th><th>מורה</th><th>טלפון</th><th>מייל</th><th>נשלחה</th><th></th></tr>
-      ${data.map((p) => `<tr><td><b>${esc(p.full_name)}</b></td><td>${esc(p.school)}</td><td>${esc(p.grade)}</td><td>${esc(p.teacher)}</td>
+    ${data?.length ? `<div class="scroll"><table><tr><th>שם</th><th>בית ספר</th><th>כיתה</th><th>מגמה</th><th>מורה</th><th>טלפון</th><th>מייל</th><th>נשלחה</th><th></th></tr>
+      ${data.map((p) => `<tr><td><b>${esc(p.full_name)}</b></td><td>${esc(p.school)}</td><td>${esc(p.grade)}</td><td>${trackChips(p.tracks)}</td><td>${esc(p.teacher)}</td>
         <td dir="ltr">${esc(p.phone)}</td><td dir="ltr" class="small">${esc(p.email)}</td><td class="small muted">${fmtDate(p.created_at)}</td>
         <td class="row" style="flex-wrap:nowrap"><button class="btn small green" data-ok="${p.id}">אישור</button><button class="btn small danger" data-no="${p.id}">דחייה</button></td></tr>`).join('')}
     </table></div>` : '<p class="muted">אין בקשות חדשות.</p>'}</div>`;
@@ -55,16 +55,34 @@ async function requests(body) {
 
 // ---------- participants ----------
 async function players(body) {
-  const { data } = await sb.from('profiles').select('*').neq('status', 'pending').order('full_name');
+  const [{ data }, { data: pub }] = await Promise.all([
+    sb.from('profiles').select('*').neq('status', 'pending').order('full_name'),
+    sb.from('players').select('id, full_name, avatar_path'),
+  ]);
+  const pic = Object.fromEntries((pub || []).map((x) => [x.id, x]));
   const draw = (q = '') => {
-    const list = (data || []).filter((p) => !q || [p.full_name, p.school, p.email, p.phone, p.teacher].join(' ').toLowerCase().includes(q.toLowerCase()));
-    $('#plist').innerHTML = `<table><tr><th>שם</th><th>בית ספר</th><th>כיתה</th><th>מורה</th><th>טלפון</th><th>מייל</th><th>מצב</th><th></th></tr>
-      ${list.map((p) => `<tr><td><b>${esc(p.full_name)}</b>${p.is_admin ? ' <span class="pill">מנהל</span>' : ''}</td><td>${esc(p.school)}</td><td>${esc(p.grade)}</td><td>${esc(p.teacher)}</td>
+    const list = (data || []).filter((p) => !q || [p.full_name, p.school, p.email, p.phone, p.teacher, ...(p.tracks || [])].join(' ').toLowerCase().includes(q.toLowerCase()));
+    $('#plist').innerHTML = `<table><tr><th>שם</th><th>בית ספר</th><th>כיתה</th><th>מגמה</th><th>מורה</th><th>טלפון</th><th>מייל</th><th>מצב</th><th></th></tr>
+      ${list.map((p) => `<tr><td><span class="name-cell">${avatar(pic[p.id] || p, 32)}<b>${esc(p.full_name)}</b>${p.is_admin ? ' <span class="pill">מנהל</span>' : ''}</span>
+        ${pic[p.id]?.avatar_path ? `<button class="btn small" data-unpic="${p.id}">הסרת תמונה</button>` : ''}</td><td>${esc(p.school)}</td><td>${esc(p.grade)}</td><td>${trackChips(p.tracks)}</td><td>${esc(p.teacher)}</td>
         <td dir="ltr">${esc(p.phone)}</td><td dir="ltr" class="small">${esc(p.email)}</td><td><span class="pill ${p.status}">${statusHe[p.status]}</span></td>
         <td>${p.is_admin ? '' : p.status === 'approved' ? `<button class="btn small danger" data-block="${p.id}">חסימה</button>` : `<button class="btn small green" data-ok="${p.id}">אישור</button>`}</td></tr>`).join('')}</table>
       <p class="muted small">${list.length} משתתפים</p>`;
     body.querySelectorAll('[data-ok]').forEach((b) => (b.onclick = () => act(b.dataset.ok, 'approve')));
     body.querySelectorAll('[data-block]').forEach((b) => (b.onclick = () => act(b.dataset.block, 'reject')));
+    body.querySelectorAll('[data-unpic]').forEach(
+      (b) =>
+        (b.onclick = async () => {
+          if (!confirm('להסיר את התמונה של המשתתף?')) return;
+          const path = pic[b.dataset.unpic].avatar_path;
+          await sb.rpc('admin_clear_avatar', { p_user: b.dataset.unpic });
+          await sb.storage.from('avatars').remove([path]);
+          forgetName(b.dataset.unpic);
+          toast('התמונה הוסרה');
+          adminScreen('players');
+        }),
+    );
+    hydrateAvatars($('#plist'));
   };
   const act = async (id, action) => {
     const { data: r, error } = await sb.functions.invoke('admin', { body: { action, user_id: id } });
@@ -159,16 +177,17 @@ async function eventDetail(body, id) {
           ${e.status === 'running' ? `<button class="btn danger" id="end">סיום האירוע</button>` : ''}
           <a class="btn" href="#/event/${id}">מסך התלמידים</a></div></div>
       ${e.status === 'running' ? '<div class="banner info" style="margin-bottom:14px">המערכת מצמידה יריבים לבד. רק תלמידים שהדף של האירוע פתוח אצלם מקבלים יריב.</div>' : ''}
-      ${pending.length ? `<div class="card"><h2>ממתינים לאישור הרשמה לאירוע</h2><table>${pending.map((p) => `<tr><td>${esc(n[p.user_id].full_name)}</td><td class="muted">${esc(n[p.user_id].school)}</td>
+      ${pending.length ? `<div class="card"><h2>ממתינים לאישור הרשמה לאירוע</h2><table>${pending.map((p) => `<tr><td>${esc(n[p.user_id].full_name)}</td><td class="muted">כיתה ${esc(n[p.user_id].grade)}</td>
         <td class="row"><button class="btn small green" data-yes="${p.user_id}">אישור</button><button class="btn small danger" data-no="${p.user_id}">דחייה</button></td></tr>`).join('')}</table></div>` : ''}
       <div class="grid2">
         <div class="card"><h2>טבלת דירוג (${approved.length})</h2><div class="scroll"><table><tr><th>#</th><th>שם</th><th class="num">דירוג</th><th class="num">נ׳</th><th class="num">ת׳</th><th class="num">ה׳</th><th></th></tr>
-          ${approved.map((p, i) => `<tr><td>${i + 1}</td><td>${esc(n[p.user_id].full_name)}<div class="small muted">${esc(n[p.user_id].school)}</div></td><td class="num"><b>${Math.round(p.rating)}</b></td>
+          ${approved.map((p, i) => `<tr><td>${i + 1}</td><td><span class="name-cell">${avatar(n[p.user_id], 26)}${esc(n[p.user_id].full_name)}</span></td><td class="num"><b>${Math.round(p.rating)}</b></td>
             <td class="num">${p.wins}</td><td class="num">${p.draws}</td><td class="num">${p.losses}</td><td class="small muted">${p.current_game ? '♟' : e.status === 'running' ? (!p.active ? 'בהפסקה' : seen[p.user_id] > Date.now() - 40000 ? 'ממתין' : 'לא מחובר') : ''}</td></tr>`).join('')}</table></div></div>
         <div class="card"><h2>משחקים</h2>
           ${active.length ? `<h3>עכשיו (${active.length})</h3>${active.map((g) => `<div class="spread small"><span>${esc(n[g.white_id].full_name)} – ${esc(n[g.black_id].full_name)} · ${g.ply} מהלכים</span><a class="btn small" href="#/game/${g.id}">צפייה</a></div>`).join('')}` : ''}
           <h3>הסתיימו (${done.length})</h3>${done.slice(0, 40).map((g) => `<div class="spread small" style="margin-bottom:4px"><span>${esc(n[g.white_id].full_name)} <b class="tc">${g.result || '–'}</b> ${esc(n[g.black_id].full_name)} <span class="muted">${termHe[g.termination] || ''}</span></span><a class="btn small" href="#/admin/games/${g.id}">מהלכים</a></div>`).join('') || '<p class="muted small">עוד אין.</p>'}
         </div></div>`;
+    hydrateAvatars(body);
     const on = (sel, fn) => $(sel) && ($(sel).onclick = fn);
     on('#start', async () => {
       if (!approved.length) return toast('אין עדיין משתתפים רשומים', true);
@@ -248,7 +267,7 @@ async function match(body) {
 // ---------- game archive ----------
 async function games(body) {
   const [{ data: gs }, { data: evs }] = await Promise.all([
-    sb.from('games').select('id, event_id, white_id, black_id, status, result, termination, ply, created_at, base_ms, inc_ms').order('id', { ascending: false }).limit(300),
+    sb.from('games').select('id, kind, event_id, white_id, black_id, status, result, termination, ply, created_at, base_ms, inc_ms').order('id', { ascending: false }).limit(300),
     sb.from('events').select('id, title'),
   ]);
   const et = Object.fromEntries((evs || []).map((e) => [e.id, e.title]));
@@ -256,7 +275,7 @@ async function games(body) {
   body.innerHTML = `<div class="card"><h2>כל המשחקים</h2><p class="muted small">כל מהלך בכל משחק נשמר. לחיצה על משחק מציגה את המהלכים ומאפשרת להוריד קובץ PGN.</p>
     <div class="scroll"><table><tr><th>#</th><th>לבן</th><th>תוצאה</th><th>שחור</th><th>אירוע</th><th class="num">מהלכים</th><th>תאריך</th><th></th></tr>
     ${(gs || []).map((g) => `<tr><td class="muted">${g.id}</td><td>${esc(n[g.white_id].full_name)}</td><td class="tc">${g.status === 'active' ? '<span class="pill running">משחק</span>' : g.status === 'aborted' ? '<span class="muted">בוטל</span>' : g.result}</td>
-      <td>${esc(n[g.black_id].full_name)}</td><td class="small">${esc(et[g.event_id] || 'משחק יחיד')}</td><td class="num">${g.ply}</td><td class="small muted">${fmtDate(g.created_at)}</td>
+      <td>${esc(n[g.black_id].full_name)}</td><td class="small">${esc(et[g.event_id] || (g.kind === 'duel' ? 'דו־קרב' : 'משחק מהמארגן'))}</td><td class="num">${g.ply}</td><td class="small muted">${fmtDate(g.created_at)}</td>
       <td><a class="btn small" href="#/admin/games/${g.id}">פתיחה</a></td></tr>`).join('')}</table></div>
     <button class="btn" id="all-pgn" style="margin-top:10px">הורדת כל המשחקים (PGN)</button></div>`;
   $('#all-pgn').onclick = async () => {
@@ -296,8 +315,8 @@ function download(name, text) {
 // ---------- statistics ----------
 async function stats(body) {
   const [{ data: ps }, { data: gs }, { data: evs }, { data: eps }] = await Promise.all([
-    sb.from('profiles').select('id, status, school, grade, created_at'),
-    sb.from('games').select('id, white_id, black_id, status, result, termination, ply, created_at, event_id'),
+    sb.from('profiles').select('id, status, school, grade, tracks, created_at'),
+    sb.from('games').select('id, kind, white_id, black_id, status, result, termination, ply, created_at, event_id'),
     sb.from('events').select('id, title, status'),
     sb.from('event_players').select('event_id, user_id, status, rating, games, wins'),
   ]);
@@ -306,6 +325,9 @@ async function stats(body) {
   const fin = G.filter((g) => g.status === 'finished');
   const by = (arr, f) => arr.reduce((m, x) => ((m[f(x)] = (m[f(x)] || 0) + 1), m), {});
   const schools = by(P.filter((p) => p.status === 'approved'), (p) => p.school);
+  const tracks = {};
+  for (const p of P.filter((x) => x.status === 'approved')) for (const t of p.tracks || []) tracks[t] = (tracks[t] || 0) + 1;
+  const duels = G.filter((g) => g.kind === 'duel').length;
   const terms = by(fin, (g) => g.termination);
   const results = by(fin, (g) => g.result);
   // overall record per player
@@ -334,11 +356,13 @@ async function stats(body) {
       <div class="stat"><div class="v">${fin.length}</div><div class="k">משחקים שהסתיימו</div></div>
       <div class="stat"><div class="v">${G.filter((g) => g.status === 'active').length}</div><div class="k">משחקים עכשיו</div></div>
       <div class="stat"><div class="v">${avgPly}</div><div class="k">מהלכים בממוצע למשחק</div></div>
+      <div class="stat"><div class="v">${duels}</div><div class="k">משחקי דו־קרב</div></div>
     </div>
     <div class="grid2">
       <div class="card"><h2>הכי הרבה ניצחונות (כל האירועים)</h2><table><tr><th>#</th><th>שם</th><th class="num">ניצחונות</th><th class="num">משחקים</th></tr>
-        ${top.map(([id, r], i) => `<tr><td>${i + 1}</td><td>${esc(n[id].full_name)}<div class="small muted">${esc(n[id].school)}</div></td><td class="num"><b>${r.wins}</b></td><td class="num">${r.games}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">עוד אין משחקים</td></tr>'}</table></div>
+        ${top.map(([id, r], i) => `<tr><td>${i + 1}</td><td><span class="name-cell">${avatar(n[id], 26)}${esc(n[id].full_name)}</span></td><td class="num"><b>${r.wins}</b></td><td class="num">${r.games}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">עוד אין משחקים</td></tr>'}</table></div>
       <div class="card"><h2>משתתפים לפי בית ספר</h2><table>${bars(schools) || '<tr><td class="muted">אין עדיין</td></tr>'}</table></div>
+      <div class="card"><h2>משתתפים לפי מגמה</h2><table>${bars(tracks) || '<tr><td class="muted">אין עדיין</td></tr>'}</table></div>
       <div class="card"><h2>איך נגמרו המשחקים</h2><table>${bars(terms, (k) => termHe[k] || k) || '<tr><td class="muted">אין עדיין</td></tr>'}</table>
         <p class="small muted">לבן ניצח ${results['1-0'] || 0} · שחור ניצח ${results['0-1'] || 0} · תיקו ${results['1/2-1/2'] || 0} · בוטלו ${G.filter((g) => g.status === 'aborted').length}</p></div>
       <div class="card"><h2>משחקים לפי יום</h2><table>${bars(days, (k) => new Date(k).toLocaleDateString('he-IL')) || '<tr><td class="muted">אין עדיין</td></tr>'}</table></div>
@@ -350,4 +374,5 @@ async function stats(body) {
         return `<tr><td>${esc(e.title)}</td><td><span class="pill ${e.status}">${statusHe[e.status]}</span></td><td class="num">${ep.length}</td><td class="num">${G.filter((g) => g.event_id === e.id && g.status === 'finished').length}</td>
           <td>${ep[0] && ep[0].games ? `${esc(nn[ep[0].user_id].full_name)} (${Math.round(ep[0].rating)})` : '—'}</td></tr>`;
       })).then((r) => r.join(''))}</table></div>`;
+  hydrateAvatars(body);
 }

@@ -43,7 +43,7 @@ Deno.serve(async (req) => {
     const { error } = await db.auth.admin.updateUserById(id, { ban_duration: 'none' });
     if (error) return json({ error: 'failed' }, 500);
     await db.from('profiles').update({ status: 'approved', decided_at: new Date().toISOString() }).eq('id', id);
-    await db.from('players').upsert({ id, full_name: p.full_name, school: p.school });
+    await db.from('players').upsert({ id, full_name: p.full_name, grade: p.grade });
     let mailed = 'not_sent';
     try {
       mailed = await mail(

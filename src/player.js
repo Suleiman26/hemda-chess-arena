@@ -1,45 +1,98 @@
 // Student screens: the list of events, and an event (standings + my game).
-import { sb, state, setView, esc, $, toast, names, tc, fmtDate, statusHe, termHe, onLeave, syncClock, serverNow } from './core.js';
+import { sb, state, setView, esc, $, toast, names, tc, fmtDate, statusHe, termHe, onLeave, syncClock, serverNow, avatar, hydrateAvatars, trackChips } from './core.js';
+import { myRecord } from './profile.js';
 import { mountGame } from './game.js';
 
 export async function homeScreen() {
   const me = state.user.id;
-  const [{ data: events }, { data: mine }, { data: games }] = await Promise.all([
+  const [{ data: events }, { data: mine }, { data: games }, pl, rec] = await Promise.all([
     sb.from('events').select('*').neq('status', 'draft').order('created_at', { ascending: false }).limit(40),
     sb.from('event_players').select('event_id, status').eq('user_id', me),
-    sb.from('games').select('id, white_id, black_id, base_ms, inc_ms, created_at').is('event_id', null).eq('status', 'active').or(`white_id.eq.${me},black_id.eq.${me}`),
+    sb.from('games').select('id, kind, white_id, black_id, base_ms, inc_ms, created_at').is('event_id', null).eq('status', 'active').or(`white_id.eq.${me},black_id.eq.${me}`),
+    names([me], true).then((n) => n[me]),
+    myRecord(me),
   ]);
   const reg = Object.fromEntries((mine || []).map((r) => [r.event_id, r.status]));
-  const order = { running: 0, open: 1, finished: 2 };
-  const finishedOthers = (events || []).filter((e) => e.status === 'finished' && !reg[e.id]).slice(0, 5);
-  const list = (events || []).filter((e) => e.status !== 'finished' || reg[e.id] === 'approved' || finishedOthers.includes(e)).sort((a, b) => order[a.status] - order[b.status]);
+  const live = (events || []).filter((e) => e.status === 'running');
+  const open = (events || []).filter((e) => e.status === 'open').sort((a, b) => new Date(a.starts_at || '2999') - new Date(b.starts_at || '2999'));
+  const past = (events || []).filter((e) => e.status === 'finished' && (reg[e.id] === 'approved' || true)).slice(0, 6);
   const n = await names((games || []).flatMap((x) => [x.white_id, x.black_id]));
+  const p = state.profile;
+  const first = p.full_name.trim().split(/\s+/)[0];
 
-  const card = (e) => {
+  const regAction = (e) => {
     const r = reg[e.id];
-    let action = '';
-    if (e.status === 'finished') action = `<a class="btn" href="#/event/${e.id}">${reg[e.id] === 'approved' ? 'תוצאות והמשחקים שלי' : 'תוצאות'}</a>`;
-    else if (!r || r === 'withdrawn') action = `<button class="btn primary" data-join="${e.id}">הרשמה</button>`;
-    else if (r === 'pending') action = `<span class="pill pending">ממתין לאישור המארגן</span>`;
-    else if (r === 'rejected') action = `<span class="pill rejected">ההרשמה לא אושרה</span>`;
-    else action = `<a class="btn ${e.status === 'running' ? 'green' : ''}" href="#/event/${e.id}">${e.status === 'running' ? 'כניסה לאירוע ▶' : 'לדף האירוע'}</a>`;
-    return `<div class="card event-card">
-      <div><h2 style="margin:0">${esc(e.title)} <span class="pill ${e.status}">${statusHe[e.status]}</span></h2>
-        <div class="meta">בליץ <span class="tc">${tc(e.base_seconds, e.increment_seconds)}</span> · ${e.duration_minutes} דקות${e.starts_at ? ' · ' + fmtDate(e.starts_at) : ''}${e.registration === 'approval' ? ' · הרשמה באישור' : ''}${r === 'approved' ? ' · <b style="color:var(--green)">רשום/ה ✓</b>' : ''}</div>
-        ${e.description ? `<div class="small" style="margin-top:6px">${esc(e.description)}</div>` : ''}</div>
-      <div>${action}</div></div>`;
+    if (!r || r === 'withdrawn') return `<button class="btn primary" data-join="${e.id}">הרשמה</button>`;
+    if (r === 'pending') return `<span class="pill pending">ממתין לאישור המארגן</span>`;
+    if (r === 'rejected') return `<span class="pill rejected">ההרשמה לא אושרה</span>`;
+    return `<a class="btn" href="#/event/${e.id}">רשום/ה ✓ לדף האירוע</a>`;
   };
+  const dateBlock = (e) => {
+    if (!e.starts_at) return `<div class="date-block soon"><b>בקרוב</b></div>`;
+    const d = new Date(e.starts_at);
+    return `<div class="date-block"><b>${d.getDate()}</b><span>${d.toLocaleDateString('he-IL', { month: 'short' })}</span><em>${d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}</em></div>`;
+  };
+  const heroFor = (e) => {
+    const r = reg[e.id];
+    const left = Math.max(0, Math.round((new Date(e.ends_at).getTime() - Date.now()) / 60000));
+    const cta = r === 'approved'
+      ? `<a class="btn hero-cta" href="#/event/${e.id}">כניסה לאירוע</a>`
+      : !r || r === 'withdrawn' ? `<button class="btn hero-cta" data-join="${e.id}" data-go="1">הצטרפות עכשיו</button>` : `<span class="pill pending">ממתין לאישור המארגן</span>`;
+    return `<section class="hero">
+      <div class="hero-live"><span class="dot"></span>מתקיים עכשיו</div>
+      <h2 class="hero-title">${esc(e.title)}</h2>
+      <p class="hero-meta">בליץ <span class="tc">${tc(e.base_seconds, e.increment_seconds)}</span>, עוד ${left} דקות. ניצחון על שחקן חזק מעלה את הדירוג יותר.</p>
+      ${cta}
+    </section>`;
+  };
+
   setView(`
-    ${(games || []).length ? `<div class="card"><h2>משחק שמחכה לך</h2>${games.map((x) => `<div class="spread" style="margin-top:6px"><span>${esc(n[x.white_id].full_name)} נגד ${esc(n[x.black_id].full_name)} · <span class="tc">${tc(x.base_ms / 1000, x.inc_ms / 1000)}</span></span><a class="btn green" href="#/game/${x.id}">למשחק ▶</a></div>`).join('')}</div>` : ''}
-    <h1>אירועים</h1>
-    ${list.length ? list.map(card).join('') : '<div class="card muted">עדיין אין אירועים. כשהמארגן יפתח אירוע, הוא יופיע כאן.</div>'}`);
+    <section class="me-card">
+      <a href="#/profile" class="me-photo" aria-label="הפרופיל שלי">${avatar(pl, 76)}</a>
+      <div class="me-text">
+        <h1 class="display">שלום, ${esc(first)}</h1>
+        <div class="me-sub"><span>כיתה ${esc(p.grade)}</span>${trackChips(p.tracks)}</div>
+      </div>
+      <a class="me-record" href="#/profile" title="הפרופיל שלי">
+        <span><b>${rec.games}</b>משחקים</span><span class="w"><b>${rec.wins}</b>ניצחונות</span>
+      </a>
+    </section>
+
+    ${(games || []).length ? `<section class="waiting">${games.map((x) => {
+      const opp = x.white_id === me ? x.black_id : x.white_id;
+      return `<div class="waiting-row">${avatar(n[opp], 40)}<div><b>${x.kind === 'duel' ? 'דו־קרב' : 'משחק מהמארגן'} מול ${esc(n[opp].full_name)}</b><span><span class="tc">${tc(x.base_ms / 1000, x.inc_ms / 1000)}</span>, את/ה משחק/ת ב${x.white_id === me ? 'לבן' : 'שחור'}</span></div><a class="btn green" href="#/game/${x.id}">למשחק</a></div>`;
+    }).join('')}</section>` : ''}
+
+    ${live.map(heroFor).join('')}
+
+    <section class="duel-call">
+      <div><h2>דו־קרב</h2><p>מזמינים חבר או חברה למשחק, גם כשאין אירוע.</p></div>
+      <a class="btn primary" href="#/players">אתגר שחקן</a>
+    </section>
+
+    <h2 class="section-title">אירועים קרובים</h2>
+    ${open.length ? `<div class="ev-list">${open.map((e) => `<div class="ev-row">${dateBlock(e)}
+        <div class="ev-main"><h3>${esc(e.title)}</h3>
+          <p><span class="tc">${tc(e.base_seconds, e.increment_seconds)}</span> בליץ, ${e.duration_minutes} דקות${e.registration === 'approval' ? ', הרשמה באישור המארגן' : ''}</p>
+          ${e.description ? `<p class="ev-desc">${esc(e.description)}</p>` : ''}</div>
+        <div class="ev-act">${regAction(e)}</div></div>`).join('')}</div>`
+      : `<p class="empty">אין כרגע אירועים פתוחים להרשמה. בינתיים אפשר לאתגר מישהו לדו־קרב.</p>`}
+
+    ${past.length ? `<h2 class="section-title">אירועים שהיו</h2><div class="past-list">${past.map((e) => {
+      const pl2 = rec.places[e.id];
+      const medal = pl2 ? ['🥇', '🥈', '🥉'][pl2.place - 1] || '' : '';
+      return `<a class="past-row" href="#/event/${e.id}"><span class="past-title">${esc(e.title)}</span>
+        <span class="past-me">${pl2 ? `${medal} מקום ${pl2.place} מתוך ${pl2.of}, דירוג ${pl2.rating}` : 'לא השתתפת'}</span></a>`;
+    }).join('')}</div>` : ''}`);
+  hydrateAvatars();
   document.querySelectorAll('[data-join]').forEach((b) => {
     b.onclick = async () => {
       b.disabled = true;
       const { data, error } = await sb.rpc('join_event', { p_event: +b.dataset.join });
-      if (error) toast('ההרשמה נכשלה', true);
-      else toast(data === 'pending' ? 'נשלחה בקשת הרשמה למארגן' : 'נרשמת לאירוע ✓');
-      homeScreen();
+      if (error) return toast('ההרשמה נכשלה', true);
+      toast(data === 'pending' ? 'נשלחה בקשת הרשמה למארגן' : 'נרשמת לאירוע ✓');
+      if (b.dataset.go && data === 'approved') location.hash = '#/event/' + b.dataset.join;
+      else homeScreen();
     };
   });
   const ch = sb.channel('events-list').on('postgres_changes', { event: '*', schema: 'public', table: 'events' }, () => homeScreen()).subscribe();
@@ -135,11 +188,12 @@ export async function eventScreen(id) {
     const ranked = rows.filter((r) => r.status === 'approved').sort((a, b) => b.rating - a.rating || b.wins - a.wins || a.games - b.games);
     const medal = (i) => (ev.status === 'finished' ? ['🥇', '🥈', '🥉'][i] || '' : '');
     $('#table').innerHTML = ranked.length
-      ? `<table><tr><th>#</th><th>שם</th><th class="hide-sm">בית ספר</th><th class="num">דירוג</th><th class="num">משחקים</th><th class="num">נ׳</th><th class="num">ת׳</th><th class="num">ה׳</th><th></th></tr>
-        ${ranked.map((r, i) => `<tr class="${r.user_id === me ? 'me' : ''}"><td>${i + 1} ${medal(i)}</td><td>${esc(n[r.user_id].full_name)}</td><td class="muted hide-sm">${esc(n[r.user_id].school)}</td>
+      ? `<table><tr><th>#</th><th>שם</th><th class="hide-sm">כיתה</th><th class="num">דירוג</th><th class="num">משחקים</th><th class="num">נ׳</th><th class="num">ת׳</th><th class="num">ה׳</th><th></th></tr>
+        ${ranked.map((r, i) => `<tr class="${r.user_id === me ? 'me' : ''}"><td>${i + 1} ${medal(i)}</td><td><span class="name-cell">${avatar(n[r.user_id], 28)}${esc(n[r.user_id].full_name)}</span></td><td class="muted hide-sm">${esc(n[r.user_id].grade)}</td>
           <td class="num"><b>${Math.round(r.rating)}</b></td><td class="num">${r.games}</td><td class="num">${r.wins}</td><td class="num">${r.draws}</td><td class="num">${r.losses}</td>
           <td class="small muted">${r.current_game ? '♟ משחק' : ev.status === 'running' && !r.active ? 'בהפסקה' : ''}</td></tr>`).join('')}</table>`
       : '<p class="muted">עוד אין משתתפים רשומים.</p>';
+    hydrateAvatars($('#table'));
 
     const box = $('#me-box');
     if (!mine) {
