@@ -1,0 +1,12 @@
+{
+  "name": "hemda-chess-arena",
+  "private": true,
+  "description": "Online blitz arena for a school chess competition",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": {
+    "@lichess-org/chessground": "^10.1.1",
+    "@supabase/supabase-js": "^2.49.0",
+    "chess.js": "^1.4.0",
+    "esbuild": "^0.28.2"
+  }
+}

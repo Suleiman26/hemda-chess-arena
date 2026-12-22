@@ -1,0 +1,314 @@
+// One online game: board, clocks, moves, draw offer, resign.
+// Moves are sent to the server, which checks them and runs the clocks; the board
+// follows the server through a live subscription (with a slow poll as a backup).
+import { Chess } from 'chess.js';
+import { Chessground } from '@lichess-org/chessground';
+import { sb, state, esc, $, toast, names, serverNow, fmtClock, termHe, tc, onLeave, syncClock } from './core.js';
+
+function legalDests(chess) {
+  const m = new Map();
+  for (const mv of chess.moves({ verbose: true })) {
+    if (!m.has(mv.from)) m.set(mv.from, []);
+    m.get(mv.from).push(mv.to);
+  }
+  return m;
+}
+function pickPromotion(host, color) {
+  return new Promise((resolve) => {
+    const glyph = color === 'w' ? { q: '♕', r: '♖', b: '♗', n: '♘' } : { q: '♛', r: '♜', b: '♝', n: '♞' };
+    const label = { q: 'מלכה', r: 'צריח', b: 'רץ', n: 'פרש' };
+    const box = document.createElement('div');
+    box.className = 'promo';
+    box.innerHTML = '<div class="promo-card"><div class="promo-title">למה להכתיר?</div><div class="promo-row"></div></div>';
+    for (const k of ['q', 'r', 'b', 'n']) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'promo-btn';
+      b.innerHTML = `<span class="promo-glyph">${glyph[k]}</span><span>${label[k]}</span>`;
+      b.onclick = () => {
+        box.remove();
+        resolve(k);
+      };
+      box.querySelector('.promo-row').appendChild(b);
+    }
+    host.appendChild(box);
+  });
+}
+
+export async function mountGame(host, gameId, opts = {}) {
+  const me = state.user.id;
+  // this game's own cleanup (another game may replace it on the same screen)
+  const cleanup = [];
+  const later = (fn) => cleanup.push(fn);
+  const destroy = () => {
+    while (cleanup.length) {
+      try {
+        cleanup.pop()();
+      } catch (e) {}
+    }
+  };
+  onLeave(destroy);
+  let g = (await sb.from('games').select('*').eq('id', gameId).single()).data;
+  if (!g) {
+    host.innerHTML = '<div class="card">המשחק לא נמצא.</div>';
+    return null;
+  }
+  const n = await names([g.white_id, g.black_id]);
+  const myColor = g.white_id === me ? 'w' : g.black_id === me ? 'b' : null;
+  const view = myColor || 'w';
+  const opp = view === 'w' ? 'b' : 'w';
+  const idOf = (c) => (c === 'w' ? g.white_id : g.black_id);
+  let ratings = {};
+  async function loadRatings() {
+    if (!g.event_id) return;
+    const { data } = await sb.from('event_players').select('user_id, rating').eq('event_id', g.event_id).in('user_id', [g.white_id, g.black_id]);
+    for (const r of data || []) ratings[r.user_id] = Math.round(r.rating);
+  }
+  await loadRatings();
+
+  host.innerHTML = `
+    <div class="game">
+      <div>
+        <div class="player" id="p-top"></div>
+        <div class="board-wrap" id="board"></div>
+        <div class="player" id="p-bottom"></div>
+      </div>
+      <div class="side">
+        <div id="g-status"></div>
+        <div class="card" style="margin:0">
+          <div class="spread"><b>מהלכים</b><span class="muted small">${tc(g.base_ms / 1000, g.inc_ms / 1000)}</span></div>
+          <div class="moves" id="moves"></div>
+        </div>
+        <div class="row" id="g-actions"></div>
+      </div>
+    </div>`;
+
+  let chess = new Chess();
+  const rebuild = () => {
+    chess = new Chess();
+    for (const s of g.san_moves) chess.move(s);
+  };
+  rebuild();
+  let pending = false; // a move of mine is on its way to the server
+
+  const cg = Chessground($('#board', host), {
+    orientation: view === 'w' ? 'white' : 'black',
+    coordinates: true,
+    animation: { duration: 150 },
+    highlight: { lastMove: true, check: true },
+    movable: { free: false, showDests: true, events: { after: onUserMove } },
+    premovable: { enabled: true },
+    draggable: { showGhost: true },
+  });
+  later(() => cg.destroy());
+
+  const myTurn = () => g.status === 'active' && myColor && chess.turn() === myColor;
+  function syncBoard() {
+    const hist = chess.history({ verbose: true });
+    const last = hist[hist.length - 1];
+    cg.set({
+      fen: chess.fen(),
+      turnColor: chess.turn() === 'w' ? 'white' : 'black',
+      lastMove: last ? [last.from, last.to] : undefined,
+      check: chess.inCheck(),
+      movable: {
+        color: g.status === 'active' && myColor ? (myColor === 'w' ? 'white' : 'black') : undefined,
+        dests: myTurn() && !pending ? legalDests(chess) : new Map(),
+      },
+    });
+    renderMoves();
+  }
+
+  async function onUserMove(from, to) {
+    if (!myTurn() || pending) return syncBoard();
+    let promotion;
+    const piece = chess.get(from);
+    if (piece && piece.type === 'p' && (to[1] === '8' || to[1] === '1')) promotion = await pickPromotion($('#board', host), myColor);
+    let mv;
+    try {
+      mv = chess.move({ from, to, promotion });
+    } catch (e) {
+      return syncBoard();
+    }
+    const ply = chess.history().length - 1;
+    pending = true;
+    syncBoard();
+    const { data, error } = await sb.functions.invoke('move', { body: { game_id: g.id, ply, uci: mv.lan } });
+    pending = false;
+    if (error || !data?.ok) {
+      const why = data?.error;
+      if (why === 'timeout') toast('נגמר לך הזמן', true);
+      else if (why !== 'over') toast('המהלך לא נקלט, הלוח מתעדכן', true);
+      await refresh();
+      return;
+    }
+    // the live update will bring the clocks; keep the local position meanwhile
+    syncBoard();
+  }
+
+  function renderMoves() {
+    const sans = chess.history();
+    let html = '';
+    for (let i = 0; i < sans.length; i += 2)
+      html += `<div><span class="n">${i / 2 + 1}.</span><span class="m">${esc(sans[i])}</span><span class="m">${esc(sans[i + 1] || '')}</span></div>`;
+    const box = $('#moves', host);
+    box.innerHTML = html || '<span class="muted">עוד אין מהלכים</span>';
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function playerHtml(c) {
+    const id = idOf(c);
+    const r = ratings[id] != null ? `<span class="rating">(${ratings[id]})</span>` : '';
+    const you = id === me ? ' <span class="muted small">(את/ה)</span>' : '';
+    return `<div><span class="name">${c === 'w' ? '⚪' : '⚫'} ${esc(n[id].full_name)}</span>${r}${you}</div><div class="clock" id="clock-${c}"></div>`;
+  }
+  function renderPlayers() {
+    $('#p-top', host).innerHTML = playerHtml(opp);
+    $('#p-bottom', host).innerHTML = playerHtml(view);
+  }
+
+  // remaining time of a side right now, as the server counts it
+  function timeLeft(c) {
+    const base = c === 'w' ? g.white_ms : g.black_ms;
+    if (g.status !== 'active' || g.ply < 2 || chess.turn() !== c || !g.last_move_at) return base;
+    return base - (serverNow() - new Date(g.last_move_at).getTime());
+  }
+  let lastFlagCheck = 0;
+  function tickClocks() {
+    for (const c of ['w', 'b']) {
+      const el = $('#clock-' + c, host);
+      if (!el) continue;
+      const ms = timeLeft(c);
+      el.textContent = fmtClock(ms);
+      const running = g.status === 'active' && g.ply >= 2 && chess.turn() === c;
+      el.className = 'clock' + (running ? (ms < 20000 ? ' low' : ' run') : '');
+      if (running && ms <= 0 && Date.now() - lastFlagCheck > 1500) {
+        lastFlagCheck = Date.now();
+        sb.rpc('check_game', { p_game: g.id }).then(refresh);
+      }
+    }
+    // the first move of each side has a 30 s limit (no clock yet)
+    const st = $('#first-move', host);
+    if (st && g.status === 'active' && g.ply < 2) {
+      const since = new Date(g.ply === 0 ? g.created_at : g.last_move_at).getTime();
+      const limit = g.event_id ? 30000 : 300000;
+      st.textContent = Math.max(0, Math.ceil((limit - (serverNow() - since)) / 1000));
+    }
+  }
+  const clockTimer = setInterval(tickClocks, 100);
+  later(() => clearInterval(clockTimer));
+
+  let confirmResign = 0;
+  function renderStatus() {
+    const s = $('#g-status', host);
+    const a = $('#g-actions', host);
+    if (g.status === 'active') {
+      let html = '';
+      if (myColor) {
+        if (g.ply < 2)
+          html += `<div class="banner info">${chess.turn() === myColor ? 'תורך! יש לך <b id="first-move"></b> שניות למהלך הראשון.' : 'ממתינים למהלך הראשון של היריב (<b id="first-move"></b>)'}</div>`;
+        else html += `<div class="banner info">${chess.turn() === myColor ? '<span class="turn">תורך</span>' : 'תור היריב'}</div>`;
+        if (g.draw_offer && g.draw_offer !== myColor)
+          html += `<div class="banner info" style="margin-top:8px">היריב מציע תיקו
+            <div class="row" style="justify-content:center;margin-top:8px"><button class="btn small green" id="draw-yes">לקבל</button><button class="btn small" id="draw-no">לסרב</button></div></div>`;
+      } else html += `<div class="banner info">צופה במשחק</div>`;
+      s.innerHTML = html;
+      a.innerHTML = myColor
+        ? `<button class="btn danger" id="resign">${g.ply < 2 ? 'ביטול המשחק' : confirmResign ? 'בטוח? לחץ שוב לכניעה' : 'כניעה'}</button>
+           ${g.ply >= 2 ? `<button class="btn" id="draw" ${g.draw_offer === myColor ? 'disabled' : ''}>${g.draw_offer === myColor ? 'הצעת תיקו נשלחה' : 'הצעת תיקו'}</button>` : ''}`
+        : '';
+      const r = $('#resign', host);
+      if (r)
+        r.onclick = async () => {
+          if (g.ply >= 2 && !confirmResign) {
+            confirmResign = 1;
+            renderStatus();
+            setTimeout(() => {
+              confirmResign = 0;
+              renderStatus();
+            }, 4000);
+            return;
+          }
+          await sb.rpc('resign', { p_game: g.id });
+          refresh();
+        };
+      const d = $('#draw', host);
+      if (d)
+        d.onclick = async () => {
+          await sb.rpc('offer_draw', { p_game: g.id });
+          refresh();
+        };
+      const y = $('#draw-yes', host);
+      if (y)
+        y.onclick = async () => {
+          await sb.rpc('offer_draw', { p_game: g.id });
+          refresh();
+        };
+      const no = $('#draw-no', host);
+      if (no)
+        no.onclick = async () => {
+          await sb.rpc('decline_draw', { p_game: g.id });
+          refresh();
+        };
+    } else {
+      let cls = 'draw';
+      let text;
+      if (g.status === 'aborted') text = 'המשחק בוטל' + (termHe[g.termination] ? ` (${termHe[g.termination]})` : '');
+      else if (g.result === '1/2-1/2') text = 'תיקו';
+      else {
+        const winner = g.result === '1-0' ? 'w' : 'b';
+        if (myColor) {
+          cls = winner === myColor ? 'win' : 'loss';
+          text = winner === myColor ? 'ניצחת! 🎉' : 'הפסדת';
+        } else text = `${winner === 'w' ? 'הלבן' : 'השחור'} ניצח`;
+      }
+      const why = g.status === 'finished' && termHe[g.termination] ? `<div class="small" style="font-weight:600">${termHe[g.termination]}</div>` : '';
+      let delta = '';
+      if (myColor && g.status === 'finished' && g.white_delta != null) {
+        const dlt = Number(myColor === 'w' ? g.white_delta : g.black_delta);
+        delta = `<div class="small" style="font-weight:600">דירוג: ${dlt >= 0 ? '+' : ''}${dlt.toFixed(1)}</div>`;
+      }
+      s.innerHTML = `<div class="banner ${cls}">${text}${why}${delta}</div>${opts.afterText ? `<p class="muted small" style="text-align:center">${opts.afterText}</p>` : ''}`;
+      a.innerHTML = '';
+    }
+  }
+
+  let ended = g.status !== 'active';
+  async function apply(row) {
+    const plyChanged = row.ply !== g.ply || row.san_moves.length !== chess.history().length;
+    g = { ...g, ...row };
+    if (plyChanged && !pending) {
+      rebuild();
+      syncBoard();
+      if (myTurn()) cg.playPremove();
+    } else if (!pending) syncBoard();
+    if (g.status !== 'active' && !ended) {
+      ended = true;
+      await loadRatings();
+      renderPlayers();
+      cg.set({ movable: { color: undefined, dests: new Map() } });
+      cg.cancelPremove();
+      if (opts.onEnd) opts.onEnd(g);
+    }
+    renderStatus();
+  }
+  async function refresh() {
+    const { data } = await sb.from('games').select('*').eq('id', g.id).single();
+    if (data) await apply(data);
+  }
+
+  const ch = sb
+    .channel('game-' + g.id)
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'games', filter: 'id=eq.' + g.id }, (p) => apply(p.new))
+    .subscribe();
+  later(() => sb.removeChannel(ch));
+  const poll = setInterval(() => g.status === 'active' && refresh(), 5000);
+  later(() => clearInterval(poll));
+  if (!state.serverOffset) syncClock();
+
+  renderPlayers();
+  syncBoard();
+  renderStatus();
+  tickClocks();
+  return { get game() { return g; }, refresh, destroy };
+}

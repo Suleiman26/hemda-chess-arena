@@ -1,0 +1,120 @@
+// Login and registration request screens.
+import { sb, setView, esc, $, toast, loadProfile } from './core.js';
+
+export function loginScreen(go) {
+  setView(`
+    <div class="card narrow">
+      <h1>כניסה</h1>
+      <form id="login">
+        <label for="email">מייל (שם המשתמש)</label>
+        <input id="email" type="email" autocomplete="username" required>
+        <label for="pw">סיסמה</label>
+        <input id="pw" type="password" autocomplete="current-password" required>
+        <button class="btn primary wide" type="submit">כניסה</button>
+        <div class="note" id="msg"></div>
+      </form>
+      <p class="muted small" style="margin-top:16px">עדיין אין לך חשבון? <a href="#/register">שליחת בקשת הרשמה</a></p>
+    </div>`);
+  $('#login').onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = $('#msg');
+    msg.className = 'note';
+    msg.textContent = 'מתחבר…';
+    const { error } = await sb.auth.signInWithPassword({ email: $('#email').value.trim(), password: $('#pw').value });
+    if (error) {
+      msg.className = 'note bad';
+      msg.textContent = /banned/i.test(error.message)
+        ? 'בקשת ההרשמה שלך עדיין לא אושרה. כשהיא תאושר, יישלח אליך מייל.'
+        : 'המייל או הסיסמה לא נכונים.';
+      return;
+    }
+    await loadProfile();
+    go('#/');
+  };
+}
+
+const FIELDS = [
+  ['full_name', 'שם מלא', 'text', 'name'],
+  ['phone', 'מספר טלפון', 'tel', 'tel'],
+  ['email', 'מייל (ישמש כשם המשתמש)', 'email', 'email'],
+  ['school', 'שם בית הספר', 'text', 'organization'],
+  ['grade', 'כיתה', 'text', 'off'],
+  ['teacher', 'שם המורה', 'text', 'off'],
+];
+const FIELD_ERR = {
+  full_name: 'שם מלא',
+  phone: 'מספר טלפון תקין',
+  email: 'מייל תקין',
+  school: 'שם בית ספר',
+  grade: 'כיתה',
+  teacher: 'שם המורה',
+  password: 'סיסמה של 8 תווים לפחות',
+  consent: 'אישור תנאי השמירה של המידע',
+};
+
+export function registerScreen() {
+  setView(`
+    <div class="card narrow">
+      <h1>בקשת הרשמה</h1>
+      <p class="muted small">הבקשה תגיע למארגן התחרות. אחרי שהוא יאשר אותה, יישלח אליך מייל ואפשר יהיה להיכנס.</p>
+      <form id="reg" novalidate>
+        ${FIELDS.map(([k, l, t, ac]) => `<label for="${k}">${l}</label><input id="${k}" type="${t}" autocomplete="${ac}" required>`).join('')}
+        <label for="password">סיסמה (8 תווים לפחות)</label>
+        <input id="password" type="password" autocomplete="new-password" minlength="8" required>
+        <label for="password2">אימות סיסמה</label>
+        <input id="password2" type="password" autocomplete="new-password" required>
+        <label class="check" style="margin-top:14px"><input id="consent" type="checkbox">
+          <span>אני מסכים/ה שהפרטים שמילאתי יישמרו לצורך ניהול התחרות בלבד. הטלפון והמייל גלויים רק למארגן, ושאר המשתתפים רואים רק שם ובית ספר.</span></label>
+        <button class="btn primary wide" type="submit">שליחת בקשה</button>
+        <div class="note" id="msg"></div>
+      </form>
+      <p class="muted small" style="margin-top:16px">כבר יש לך חשבון? <a href="#/login">כניסה</a></p>
+    </div>`);
+  $('#reg').onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = $('#msg');
+    const body = Object.fromEntries(FIELDS.map(([k]) => [k, $('#' + k).value.trim()]));
+    body.password = $('#password').value;
+    body.consent = $('#consent').checked;
+    if (!body.consent) {
+      msg.className = 'note bad';
+      msg.textContent = 'צריך לסמן את האישור על שמירת הפרטים.';
+      return;
+    }
+    if (body.password.length < 8) {
+      msg.className = 'note bad';
+      msg.textContent = 'הסיסמה צריכה להיות באורך 8 תווים לפחות.';
+      return;
+    }
+    if (body.password !== $('#password2').value) {
+      msg.className = 'note bad';
+      msg.textContent = 'שתי הסיסמאות לא זהות.';
+      return;
+    }
+    msg.className = 'note';
+    msg.textContent = 'שולח…';
+    const btn = e.submitter;
+    if (btn) btn.disabled = true;
+    const { data, error } = await sb.functions.invoke('register', { body });
+    if (btn) btn.disabled = false;
+    if (error) {
+      let info = {};
+      try {
+        info = await error.context.json();
+      } catch (x) {}
+      msg.className = 'note bad';
+      if (info.error === 'invalid') msg.textContent = 'חסר או לא תקין: ' + info.fields.map((f) => FIELD_ERR[f] || f).join(', ') + '.';
+      else if (info.error === 'exists') msg.textContent = 'כבר קיימת בקשה או חשבון עם המייל הזה.';
+      else if (info.error === 'busy') msg.textContent = 'יש עומס כרגע. נסו שוב בעוד דקה.';
+      else msg.textContent = 'השליחה נכשלה. נסו שוב.';
+      return;
+    }
+    if (data?.ok) {
+      setView(`<div class="card narrow"><h1>הבקשה נשלחה ✓</h1>
+        <p>תודה, ${esc(body.full_name)}. הבקשה שלך הגיעה למארגן התחרות.</p>
+        <p>כשהיא תאושר, יישלח מייל לכתובת <b dir="ltr">${esc(body.email)}</b>, ואז אפשר יהיה להיכנס עם המייל והסיסמה שבחרת.</p>
+        <a class="btn" href="#/login">לדף הכניסה</a></div>`);
+      toast('הבקשה נשלחה');
+    }
+  };
+}
