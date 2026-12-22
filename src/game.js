@@ -105,8 +105,8 @@ export async function mountGame(host, gameId, opts = {}) {
     coordinates: true,
     animation: { duration: 150 },
     highlight: { lastMove: true, check: true },
-    movable: { free: false, showDests: true, events: { after: onUserMove } },
-    premovable: { enabled: true },
+    movable: { free: false, showDests: false, events: { after: onUserMove } },
+    premovable: { enabled: true, showDests: false },
     draggable: { showGhost: true },
   });
   later(() => cg.destroy());
