@@ -73,7 +73,7 @@ tr.me td { background: rgba(227, 179, 65, .08); }
 
 .event-card { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
 .event-card .meta { color: var(--muted); font-size: 14px; }
-.tc { font-weight: 800; direction: ltr; display: inline-block; }
+.tc { font-weight: 800; direction: ltr; unicode-bidi: isolate; display: inline-block; }
 
 /* game */
 .game { display: grid; grid-template-columns: minmax(280px, 560px) 1fr; gap: 16px; align-items: start; }
@@ -113,3 +113,5 @@ pre.pgn { white-space: pre-wrap; direction: ltr; text-align: left; background: #
 
 .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #222b3a; border: 1px solid var(--line); padding: 10px 16px; border-radius: 10px; z-index: 50; box-shadow: 0 6px 30px rgba(0, 0, 0, .4); max-width: 92vw; }
 .toast.bad { border-color: var(--red); }
+
+@media (max-width: 600px) { .hide-sm { display: none; } th, td { padding: 7px 4px; } }

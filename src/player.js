@@ -83,9 +83,9 @@ export async function eventScreen(id) {
     const ranked = rows.filter((r) => r.status === 'approved').sort((a, b) => b.rating - a.rating || b.wins - a.wins || a.games - b.games);
     const medal = (i) => (ev.status === 'finished' ? ['🥇', '🥈', '🥉'][i] || '' : '');
     $('#table').innerHTML = ranked.length
-      ? `<table><tr><th>#</th><th>שם</th><th>בית ספר</th><th class="num">דירוג</th><th class="num">משחקים</th><th class="num">נ-ת-ה</th><th></th></tr>
-        ${ranked.map((r, i) => `<tr class="${r.user_id === me ? 'me' : ''}"><td>${i + 1} ${medal(i)}</td><td>${esc(n[r.user_id].full_name)}</td><td class="muted">${esc(n[r.user_id].school)}</td>
-          <td class="num"><b>${Math.round(r.rating)}</b></td><td class="num">${r.games}</td><td class="num">${r.wins}-${r.draws}-${r.losses}</td>
+      ? `<table><tr><th>#</th><th>שם</th><th class="hide-sm">בית ספר</th><th class="num">דירוג</th><th class="num">משחקים</th><th class="num">נ׳</th><th class="num">ת׳</th><th class="num">ה׳</th><th></th></tr>
+        ${ranked.map((r, i) => `<tr class="${r.user_id === me ? 'me' : ''}"><td>${i + 1} ${medal(i)}</td><td>${esc(n[r.user_id].full_name)}</td><td class="muted hide-sm">${esc(n[r.user_id].school)}</td>
+          <td class="num"><b>${Math.round(r.rating)}</b></td><td class="num">${r.games}</td><td class="num">${r.wins}</td><td class="num">${r.draws}</td><td class="num">${r.losses}</td>
           <td class="small muted">${r.current_game ? '♟ משחק' : ev.status === 'running' && !r.active ? 'בהפסקה' : ''}</td></tr>`).join('')}</table>`
       : '<p class="muted">עוד אין משתתפים רשומים.</p>';
 
