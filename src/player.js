@@ -51,7 +51,7 @@ export async function homeScreen() {
       <a href="#/profile" class="me-photo" aria-label="הפרופיל שלי">${avatar(pl, 76)}</a>
       <div class="me-text">
         <h1 class="display">שלום, ${esc(first)}</h1>
-        <div class="me-sub"><span>${esc(gradeLabel(p))}</span>${trackChips(p.tracks)}</div>
+        <div class="me-sub">${p.role === 'teacher' || !p.grade ? '' : `<span>${esc(gradeLabel(p))}</span>`}${trackChips(p.tracks)}</div>
       </div>
       <a class="me-record" href="#/profile" title="הפרופיל שלי">
         <span><b>${rec.games}</b>משחקים</span><span class="w"><b>${rec.wins}</b>ניצחונות</span>

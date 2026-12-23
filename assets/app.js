@@ -176,7 +176,7 @@ ${n.join(" ")} ${r}
       <a href="#/profile" class="me-photo" aria-label="\u05D4\u05E4\u05E8\u05D5\u05E4\u05D9\u05DC \u05E9\u05DC\u05D9">${fe(n,76)}</a>
       <div class="me-text">
         <h1 class="display">\u05E9\u05DC\u05D5\u05DD, ${P(h)}</h1>
-        <div class="me-sub"><span>${P(Re(d))}</span>${Ft(d.tracks)}</div>
+        <div class="me-sub">${d.role==="teacher"||!d.grade?"":`<span>${P(Re(d))}</span>`}${Ft(d.tracks)}</div>
       </div>
       <a class="me-record" href="#/profile" title="\u05D4\u05E4\u05E8\u05D5\u05E4\u05D9\u05DC \u05E9\u05DC\u05D9">
         <span><b>${i.games}</b>\u05DE\u05E9\u05D7\u05E7\u05D9\u05DD</span><span class="w"><b>${i.wins}</b>\u05E0\u05D9\u05E6\u05D7\u05D5\u05E0\u05D5\u05EA</span>
