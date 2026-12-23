@@ -1,5 +1,5 @@
 // Student screens: the list of events, and an event (standings + my game).
-import { sb, state, setView, esc, $, toast, names, tc, fmtDate, statusHe, termHe, onLeave, syncClock, serverNow, avatar, hydrateAvatars, trackChips, byPoints, flame } from './core.js';
+import { sb, state, setView, esc, $, toast, names, tc, fmtDate, statusHe, termHe, onLeave, syncClock, serverNow, avatar, hydrateAvatars, trackChips, byPoints, flame, gradeLabel } from './core.js';
 import { myRecord } from './profile.js';
 import { mountGame } from './game.js';
 
@@ -51,7 +51,7 @@ export async function homeScreen() {
       <a href="#/profile" class="me-photo" aria-label="הפרופיל שלי">${avatar(pl, 76)}</a>
       <div class="me-text">
         <h1 class="display">שלום, ${esc(first)}</h1>
-        <div class="me-sub"><span>כיתה ${esc(p.grade)}</span>${trackChips(p.tracks)}</div>
+        <div class="me-sub"><span>${esc(gradeLabel(p))}</span>${trackChips(p.tracks)}</div>
       </div>
       <a class="me-record" href="#/profile" title="הפרופיל שלי">
         <span><b>${rec.games}</b>משחקים</span><span class="w"><b>${rec.wins}</b>ניצחונות</span>
@@ -190,7 +190,7 @@ export async function eventScreen(id) {
     const medal = (i) => (ev.status === 'finished' ? ['🥇', '🥈', '🥉'][i] || '' : '');
     $('#table').innerHTML = ranked.length
       ? `<table><tr><th>#</th><th>שם</th><th class="hide-sm">כיתה</th><th class="num">נקודות</th><th class="num">משחקים</th><th class="num">נ׳</th><th class="num">ת׳</th><th class="num">ה׳</th><th></th></tr>
-        ${ranked.map((r, i) => `<tr class="${r.user_id === me ? 'me' : ''}"><td>${i + 1} ${medal(i)}</td><td><span class="name-cell">${avatar(n[r.user_id], 28)}${esc(n[r.user_id].full_name)}</span></td><td class="muted hide-sm">${esc(n[r.user_id].grade)}</td>
+        ${ranked.map((r, i) => `<tr class="${r.user_id === me ? 'me' : ''}"><td>${i + 1} ${medal(i)}</td><td><span class="name-cell">${avatar(n[r.user_id], 28)}${esc(n[r.user_id].full_name)}</span></td><td class="muted hide-sm">${esc(n[r.user_id].role === 'teacher' ? 'מורה' : n[r.user_id].grade || '')}</td>
           <td class="num"><b>${r.points}</b>${flame(r.streak)}</td><td class="num">${r.games}</td><td class="num">${r.wins}</td><td class="num">${r.draws}</td><td class="num">${r.losses}</td>
           <td class="small muted">${r.current_game ? '♟ משחק' : ev.status === 'running' && !r.active ? 'בהפסקה' : ''}</td></tr>`).join('')}</table>`
       : '<p class="muted">עוד אין משתתפים רשומים.</p>';

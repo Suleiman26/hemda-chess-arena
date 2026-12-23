@@ -3,7 +3,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import nodemailer from 'npm:nodemailer@6.9.16';
 
-const SITE = 'https://suleiman26.github.io/hemda-chess-arena/';
+const SITE = 'https://hemda-chess-arena.github.io/';
 const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -22,7 +22,7 @@ async function mail(to: string, subject: string, html: string) {
   const pass = Deno.env.get('GMAIL_APP_PASSWORD');
   if (!user || !pass) return 'no_mail_settings';
   const t = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user, pass } });
-  await t.sendMail({ from: `"תחרות השחמט" <${user}>`, to, subject, html });
+  await t.sendMail({ from: `"תחרות השחמט של חמד״ע" <${user}>`, to, subject, html });
   return 'sent';
 }
 
@@ -43,7 +43,7 @@ Deno.serve(async (req) => {
     const { error } = await db.auth.admin.updateUserById(id, { ban_duration: 'none' });
     if (error) return json({ error: 'failed' }, 500);
     await db.from('profiles').update({ status: 'approved', decided_at: new Date().toISOString() }).eq('id', id);
-    await db.from('players').upsert({ id, full_name: p.full_name, grade: p.grade });
+    await db.from('players').upsert({ id, full_name: p.full_name, grade: p.grade, role: p.role ?? 'student' });
     let mailed = 'not_sent';
     try {
       mailed = await mail(

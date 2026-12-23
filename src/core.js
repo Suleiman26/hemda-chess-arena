@@ -104,11 +104,11 @@ const nameCache = new Map();
 export async function names(ids, fresh = false) {
   const need = [...new Set(ids)].filter((id) => id && (fresh || !nameCache.has(id)));
   if (need.length) {
-    const { data } = await sb.from('players').select('id, full_name, grade, avatar_path').in('id', need);
+    const { data } = await sb.from('players').select('id, full_name, grade, role, avatar_path').in('id', need);
     for (const p of data || []) nameCache.set(p.id, p);
   }
   const out = {};
-  for (const id of ids) out[id] = nameCache.get(id) || { id, full_name: '—', grade: '', avatar_path: null };
+  for (const id of ids) out[id] = nameCache.get(id) || { id, full_name: '—', grade: '', role: 'student', avatar_path: null };
   return out;
 }
 export const forgetName = (id) => nameCache.delete(id);
@@ -159,3 +159,6 @@ export function pgn(game, n) {
 // arena order: points, then longest win streak, most wins, fewest losses
 export const byPoints = (a, b) => b.points - a.points || b.best_streak - a.best_streak || b.wins - a.wins || a.losses - b.losses;
 export const flame = (streak) => (streak >= 2 ? ` <span class="flame" title="רצף של ${streak} ניצחונות: הניצחון הבא שווה 4 נקודות">🔥${streak}</span>` : '');
+
+// "כיתה ט" for a student, "מורה" for a teacher
+export const gradeLabel = (p) => (!p ? '' : p.role === 'teacher' ? 'מורה' : p.grade ? 'כיתה ' + p.grade : '');

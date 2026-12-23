@@ -1,5 +1,5 @@
 // Organiser page: registration requests, participants, events, games, statistics.
-import { sb, setView, esc, $, toast, names, tc, fmtDate, statusHe, termHe, pgn, onLeave, avatar, hydrateAvatars, trackChips, forgetName, byPoints, flame } from './core.js';
+import { sb, setView, esc, $, toast, names, tc, fmtDate, statusHe, termHe, pgn, onLeave, avatar, hydrateAvatars, trackChips, forgetName, byPoints, flame, gradeLabel } from './core.js';
 
 const TABS = [
   ['requests', 'בקשות הרשמה'],
@@ -31,7 +31,7 @@ async function requests(body) {
   const { data } = await sb.from('profiles').select('*').eq('status', 'pending').order('created_at');
   body.innerHTML = `<div class="card"><h2>בקשות שממתינות לאישור</h2>
     ${data?.length ? `<div class="scroll"><table><tr><th>שם</th><th>בית ספר</th><th>כיתה</th><th>מגמה</th><th>מורה</th><th>טלפון</th><th>מייל</th><th>נשלחה</th><th></th></tr>
-      ${data.map((p) => `<tr><td><b>${esc(p.full_name)}</b></td><td>${esc(p.school)}</td><td>${esc(p.grade)}</td><td>${trackChips(p.tracks)}</td><td>${esc(p.teacher)}</td>
+      ${data.map((p) => `<tr><td><b>${esc(p.full_name)}</b>${p.role === 'teacher' ? ' <span class="pill">מורה</span>' : ''}</td><td>${esc(p.school)}</td><td>${p.role === 'teacher' ? '—' : esc(p.grade)}</td><td>${trackChips(p.tracks)}</td><td>${p.role === 'teacher' ? '—' : esc(p.teacher)}</td>
         <td dir="ltr">${esc(p.phone)}</td><td dir="ltr" class="small">${esc(p.email)}</td><td class="small muted">${fmtDate(p.created_at)}</td>
         <td class="row" style="flex-wrap:nowrap"><button class="btn small green" data-ok="${p.id}">אישור</button><button class="btn small danger" data-no="${p.id}">דחייה</button></td></tr>`).join('')}
     </table></div>` : '<p class="muted">אין בקשות חדשות.</p>'}</div>`;
@@ -63,14 +63,28 @@ async function players(body) {
   const draw = (q = '') => {
     const list = (data || []).filter((p) => !q || [p.full_name, p.school, p.email, p.phone, p.teacher, ...(p.tracks || [])].join(' ').toLowerCase().includes(q.toLowerCase()));
     $('#plist').innerHTML = `<table><tr><th>שם</th><th>בית ספר</th><th>כיתה</th><th>מגמה</th><th>מורה</th><th>טלפון</th><th>מייל</th><th>מצב</th><th></th></tr>
-      ${list.map((p) => `<tr><td><span class="name-cell">${avatar(pic[p.id] || p, 32)}<b>${esc(p.full_name)}</b>${p.is_admin ? ' <span class="pill">מנהל</span>' : ''}</span>
+      ${list.map((p) => `<tr><td><span class="name-cell">${avatar(pic[p.id] || p, 32)}<b>${esc(p.full_name)}</b>${p.is_admin ? ' <span class="pill">מנהל</span>' : ''}${p.role === 'teacher' ? ' <span class="pill teacher">מורה</span>' : ''}</span>
         ${pic[p.id]?.avatar_path ? `<button class="btn small" data-unpic="${p.id}">הסרת תמונה</button>` : ''}
-        ${p.status === 'approved' ? `<button class="btn small" data-pw="${p.id}">סיסמה חדשה</button>` : ''}</td><td>${esc(p.school)}</td><td>${esc(p.grade)}</td><td>${trackChips(p.tracks)}</td><td>${esc(p.teacher)}</td>
+        ${p.status === 'approved' ? `<button class="btn small" data-pw="${p.id}">סיסמה חדשה</button>` : ''}
+        <button class="btn small" data-role="${p.id}" data-to="${p.role === 'teacher' ? 'student' : 'teacher'}">${p.role === 'teacher' ? 'סימון כתלמיד/ה' : 'סימון כמורה'}</button></td><td>${esc(p.school)}</td><td>${p.role === 'teacher' ? '—' : esc(p.grade)}</td><td>${trackChips(p.tracks)}</td><td>${p.role === 'teacher' ? '—' : esc(p.teacher)}</td>
         <td dir="ltr">${esc(p.phone)}</td><td dir="ltr" class="small">${esc(p.email)}</td><td><span class="pill ${p.status}">${statusHe[p.status]}</span></td>
         <td>${p.is_admin ? '' : p.status === 'approved' ? `<button class="btn small danger" data-block="${p.id}">חסימה</button>` : `<button class="btn small green" data-ok="${p.id}">אישור</button>`}</td></tr>`).join('')}</table>
       <p class="muted small">${list.length} משתתפים</p>`;
     body.querySelectorAll('[data-ok]').forEach((b) => (b.onclick = () => act(b.dataset.ok, 'approve')));
     body.querySelectorAll('[data-block]').forEach((b) => (b.onclick = () => act(b.dataset.block, 'reject')));
+    body.querySelectorAll('[data-role]').forEach(
+      (b) =>
+        (b.onclick = async () => {
+          const p = data.find((x) => x.id === b.dataset.role);
+          const toTeacher = b.dataset.to === 'teacher';
+          if (toTeacher && !confirm(`לסמן את ${p.full_name} כמורה? הכיתה ושם המורה יימחקו מהפרטים.`)) return;
+          const { error } = await sb.rpc('admin_set_role', { p_user: p.id, p_role: b.dataset.to });
+          if (error) return toast(/missing/.test(error.message) ? 'אי אפשר להחזיר לתלמיד: חסרים כיתה ושם מורה. צריך להירשם מחדש כתלמיד.' : 'השינוי נכשל', true);
+          forgetName(p.id);
+          toast(toTeacher ? `${p.full_name} מסומן/ת עכשיו כמורה` : `${p.full_name} מסומן/ת עכשיו כתלמיד/ה`);
+          players(body);
+        }),
+    );
     body.querySelectorAll('[data-unpic]').forEach(
       (b) =>
         (b.onclick = async () => {
@@ -189,7 +203,7 @@ async function eventDetail(body, id) {
           ${e.status === 'running' ? `<button class="btn danger" id="end">סיום האירוע</button>` : ''}
           <a class="btn" href="#/event/${id}">מסך התלמידים</a></div></div>
       ${e.status === 'running' ? '<div class="banner info" style="margin-bottom:14px">המערכת מצמידה יריבים לבד. רק תלמידים שהדף של האירוע פתוח אצלם מקבלים יריב.</div>' : ''}
-      ${pending.length ? `<div class="card"><h2>ממתינים לאישור הרשמה לאירוע</h2><table>${pending.map((p) => `<tr><td>${esc(n[p.user_id].full_name)}</td><td class="muted">כיתה ${esc(n[p.user_id].grade)}</td>
+      ${pending.length ? `<div class="card"><h2>ממתינים לאישור הרשמה לאירוע</h2><table>${pending.map((p) => `<tr><td>${esc(n[p.user_id].full_name)}</td><td class="muted">${esc(gradeLabel(n[p.user_id]))}</td>
         <td class="row"><button class="btn small green" data-yes="${p.user_id}">אישור</button><button class="btn small danger" data-no="${p.user_id}">דחייה</button></td></tr>`).join('')}</table></div>` : ''}
       <div class="grid2">
         <div class="card"><h2>טבלת הנקודות (${approved.length})</h2><div class="scroll"><table><tr><th>#</th><th>שם</th><th class="num">נקודות</th><th class="num">נ׳</th><th class="num">ת׳</th><th class="num">ה׳</th><th></th></tr>

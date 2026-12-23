@@ -23,7 +23,7 @@ async function mail(to: string[], subject: string, html: string) {
   const pass = Deno.env.get('GMAIL_APP_PASSWORD');
   if (!user || !pass || !to.length) return;
   const t = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user, pass } });
-  await t.sendMail({ from: `"תחרות השחמט" <${user}>`, to: to.join(','), subject, html });
+  await t.sendMail({ from: `"תחרות השחמט של חמד״ע" <${user}>`, to: to.join(','), subject, html });
 }
 
 Deno.serve(async (req) => {
@@ -43,6 +43,8 @@ Deno.serve(async (req) => {
     grade: clean(b.grade, 20),
     teacher: clean(b.teacher, 80),
   };
+  // a teacher has no grade and no teacher of their own
+  const role = b.role === 'teacher' ? 'teacher' : 'student';
   const TRACKS = ['כימיה', 'פיזיקה', 'פיזיקה מחקרית', 'מ״ח'];
   const tracks = Array.isArray(b.tracks) ? [...new Set(b.tracks.filter((t) => typeof t === 'string' && TRACKS.includes(t)))] : [];
   const password = typeof b.password === 'string' ? b.password : '';
@@ -51,10 +53,10 @@ Deno.serve(async (req) => {
   if (!/^\+?[0-9][0-9\- ]{6,18}$/.test(f.phone)) errors.push('phone');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(f.email)) errors.push('email');
   if (f.school.length < 2) errors.push('school');
-  if (f.grade.length < 1) errors.push('grade');
-  if (f.teacher.length < 2) errors.push('teacher');
+  if (role === 'student' && f.grade.length < 1) errors.push('grade');
+  if (role === 'student' && f.teacher.length < 2) errors.push('teacher');
   if (password.length < 8 || password.length > 72) errors.push('password');
-  if (tracks.length < 1 || tracks.length > 2) errors.push('tracks');
+  if ((role === 'student' && tracks.length < 1) || tracks.length > 2) errors.push('tracks');
   if (b.consent !== true) errors.push('consent');
   if (errors.length) return json({ error: 'invalid', fields: errors }, 400);
 
@@ -81,7 +83,7 @@ Deno.serve(async (req) => {
   if (error || !data.user) {
     return json({ error: 'failed' }, 500);
   }
-  const { error: pe } = await admin.from('profiles').insert({ id: data.user.id, ...f, tracks, username });
+  const { error: pe } = await admin.from('profiles').insert({ id: data.user.id, ...f, grade: role === 'teacher' ? null : f.grade, teacher: role === 'teacher' ? null : f.teacher, tracks, username, role });
   if (pe) {
     await admin.auth.admin.deleteUser(data.user.id);
     return json({ error: pe.code === '23505' ? 'name_taken' : 'failed' }, pe.code === '23505' ? 409 : 500);
@@ -96,7 +98,7 @@ Deno.serve(async (req) => {
       `בקשת הרשמה חדשה: ${f.full_name}`,
       `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:15px">
         <p>התקבלה בקשת הרשמה חדשה לתחרות השחמט:</p>
-        <p><b>${esc(f.full_name)}</b><br>${esc(f.school)}, כיתה ${esc(f.grade)}<br>מגמה: ${esc(tracks.join(', '))}<br>מורה: ${esc(f.teacher)}</p>
+        <p><b>${esc(f.full_name)}</b>${role === 'teacher' ? ' (מורה)' : ''}<br>${esc(f.school)}${role === 'teacher' ? '' : `, כיתה ${esc(f.grade)}`}${tracks.length ? `<br>מגמה: ${esc(tracks.join(', '))}` : ''}${role === 'teacher' ? '' : `<br>מורה: ${esc(f.teacher)}`}</p>
         <p>לאישור, היכנסו לדף הניהול באתר.</p></div>`,
     );
   } catch (e) {

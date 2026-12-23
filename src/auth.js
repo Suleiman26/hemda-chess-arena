@@ -70,10 +70,14 @@ export function registerScreen() {
       <h1>בקשת הרשמה</h1>
       <p class="muted small">הבקשה תגיע למארגן התחרות. אחרי שהוא יאשר אותה, יישלח אליך מייל ואפשר יהיה להיכנס.</p>
       <form id="reg" novalidate>
-        ${FIELDS.map(([k, l, t, ac]) => `<label for="${k}">${l}</label><input id="${k}" type="${t}" autocomplete="${ac}" required>`).join('')}
-        <label for="grade">כיתה</label>
-        <select id="grade" required><option value="">בחירת כיתה</option>${['ז', 'ח', 'ט', 'י', 'יא', 'יב'].map((g) => `<option>${g}</option>`).join('')}</select>
-        <fieldset class="tracks-pick"><legend>מגמה <span class="muted">(אפשר לסמן עד שתיים)</span></legend>
+        <fieldset class="role-pick"><legend>נרשמים בתור</legend>
+          <label class="role-opt"><input type="radio" name="role" value="student" checked><span>תלמיד/ה</span></label>
+          <label class="role-opt"><input type="radio" name="role" value="teacher"><span>מורה</span></label>
+        </fieldset>
+        ${FIELDS.map(([k, l, t, ac]) => `<div class="fld${k === 'teacher' ? ' student-only' : ''}"><label for="${k}">${l}</label><input id="${k}" type="${t}" autocomplete="${ac}" required></div>`).join('')}
+        <div class="fld student-only"><label for="grade">כיתה</label>
+        <select id="grade" required><option value="">בחירת כיתה</option>${['ז', 'ח', 'ט', 'י', 'יא', 'יב'].map((g) => `<option>${g}</option>`).join('')}</select></div>
+        <fieldset class="tracks-pick"><legend>מגמה <span class="muted" id="tracks-hint">(אפשר לסמן עד שתיים)</span></legend>
           ${TRACKS.map((t) => `<label class="track-opt"><input type="checkbox" name="track" value="${t}"><span>${t}</span></label>`).join('')}
         </fieldset>
         <label for="password">סיסמה (8 תווים לפחות)</label>
@@ -87,6 +91,14 @@ export function registerScreen() {
       </form>
       <p class="muted small" style="margin-top:16px">כבר יש לך חשבון? <a href="#/login">כניסה</a></p>
     </div>`);
+  // a teacher has no grade and no teacher; the track is optional for teachers
+  const isTeacher = () => document.querySelector('input[name=role]:checked').value === 'teacher';
+  document.querySelectorAll('input[name=role]').forEach((r) =>
+    r.addEventListener('change', () => {
+      document.querySelectorAll('.student-only').forEach((el) => (el.hidden = isTeacher()));
+      $('#tracks-hint').textContent = isTeacher() ? '(לא חובה, עד שתיים)' : '(אפשר לסמן עד שתיים)';
+    }),
+  );
   // at most two tracks: the others are disabled once two are chosen
   const boxes = [...document.querySelectorAll('input[name=track]')];
   boxes.forEach((b) =>
@@ -99,9 +111,11 @@ export function registerScreen() {
     e.preventDefault();
     const msg = $('#msg');
     const body = Object.fromEntries(FIELDS.map(([k]) => [k, $('#' + k).value.trim()]));
-    body.grade = $('#grade').value;
+    body.role = isTeacher() ? 'teacher' : 'student';
+    body.grade = isTeacher() ? '' : $('#grade').value;
+    if (isTeacher()) body.teacher = '';
     body.tracks = boxes.filter((x) => x.checked).map((x) => x.value);
-    if (!body.grade || !body.tracks.length) {
+    if (!isTeacher() && (!body.grade || !body.tracks.length)) {
       msg.className = 'note bad';
       msg.textContent = !body.grade ? 'צריך לבחור כיתה.' : 'צריך לסמן מגמה אחת לפחות.';
       return;

@@ -4,7 +4,7 @@
 import { Chess } from 'chess.js';
 import { Chessground } from '@lichess-org/chessground';
 import { analyseGame, savedReview, KINDS, ORDER, evalText } from './analysis.js';
-import { sb, state, esc, $, toast, names, serverNow, fmtClock, termHe, tc, onLeave, syncClock, avatar, hydrateAvatars, flame } from './core.js';
+import { sb, state, esc, $, toast, names, serverNow, fmtClock, termHe, tc, onLeave, syncClock, avatar, hydrateAvatars, flame, gradeLabel } from './core.js';
 
 function legalDests(chess) {
   const m = new Map();
@@ -214,7 +214,7 @@ export async function mountGame(host, gameId, opts = {}) {
     const id = idOf(c);
     const r = ratings[id] != null ? `<span class="rating">(${ratings[id]})</span>` : '';
     const you = id === me ? ' <span class="muted small">(את/ה)</span>' : '';
-    return `<div class="pl-id">${avatar(n[id], 40)}<div><span class="name">${esc(n[id].full_name)}</span>${r}${you}<div class="small muted">${c === 'w' ? 'לבן' : 'שחור'}${n[id].grade ? ', כיתה ' + esc(n[id].grade) : ''}</div></div></div><div class="clock" id="clock-${c}"></div>`;
+    return `<div class="pl-id">${avatar(n[id], 40)}<div><span class="name">${esc(n[id].full_name)}</span>${r}${you}<div class="small muted">${c === 'w' ? 'לבן' : 'שחור'}${gradeLabel(n[id]) ? ', ' + esc(gradeLabel(n[id])) : ''}</div></div></div><div class="clock" id="clock-${c}"></div>`;
   }
   function renderPlayers() {
     $('#p-top', host).innerHTML = playerHtml(opp);

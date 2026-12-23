@@ -1,5 +1,5 @@
 // A player's own profile: photo (the only thing they can change), details, record.
-import { sb, state, setView, esc, $, toast, avatar, hydrateAvatars, trackChips, names, forgetName, statusHe, byPoints } from './core.js';
+import { sb, state, setView, esc, $, toast, avatar, hydrateAvatars, trackChips, names, forgetName, statusHe, byPoints, gradeLabel } from './core.js';
 
 // my results over all games, and my place in each event
 export async function myRecord(me) {
@@ -63,7 +63,7 @@ export async function profileScreen() {
         </div>
         <div>
           <h1 class="display">${esc(p.full_name)}</h1>
-          <div class="who-line"><span>כיתה ${esc(p.grade)}</span><span>${esc(p.school)}</span></div>
+          <div class="who-line"><span>${esc(gradeLabel(p))}</span><span>${esc(p.school)}</span></div>
           <div class="tracks">${trackChips(p.tracks)}</div>
           <p class="muted small">שחקנים אחרים רואים רק את השם, התמונה והכיתה שלך.</p>
         </div>
@@ -91,7 +91,7 @@ export async function profileScreen() {
             <dt>שם מלא</dt><dd>${esc(p.full_name)} ${lock}</dd>
             <dt>מייל</dt><dd dir="ltr">${esc(p.email)} ${lock}</dd>
             <dt>טלפון</dt><dd dir="ltr">${esc(p.phone)} ${lock}</dd>
-            <dt>מורה</dt><dd>${esc(p.teacher)} ${lock}</dd>
+            ${p.role === 'teacher' ? '<dt>תפקיד</dt><dd>מורה</dd>' : `<dt>מורה</dt><dd>${esc(p.teacher)} ${lock}</dd>`}
             <dt>מגמות</dt><dd>${esc((p.tracks || []).join(', ') || '—')}</dd>
             <dt>מצב החשבון</dt><dd>${statusHe[p.status]}</dd>
           </dl>

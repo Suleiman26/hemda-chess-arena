@@ -1,5 +1,5 @@
 // Duels: challenge another player, and answer challenges from anywhere on the site.
-import { sb, state, setView, esc, $, toast, avatar, hydrateAvatars, names, onLeave } from './core.js';
+import { sb, state, setView, esc, $, toast, avatar, hydrateAvatars, names, onLeave, gradeLabel } from './core.js';
 
 export const TIME_CONTROLS = [
   [60, 0],
@@ -15,7 +15,7 @@ const ERR = { already: 'כבר יש ביניכם אתגר פתוח', 'too many':
 export async function playersScreen() {
   const me = state.user.id;
   const [{ data: all }, { data: out }] = await Promise.all([
-    sb.from('players').select('id, full_name, grade, avatar_path').neq('id', me).order('full_name'),
+    sb.from('players').select('id, full_name, grade, role, avatar_path').neq('id', me).order('full_name'),
     sb.from('challenges').select('*').eq('from_id', me).eq('status', 'pending').gt('created_at', new Date(Date.now() - 300000).toISOString()),
   ]);
   const waiting = new Set((out || []).map((c) => c.to_id));
@@ -30,9 +30,9 @@ export async function playersScreen() {
     </section>`);
   const draw = () => {
     const q = $('#q').value.trim();
-    const list = (all || []).filter((p) => !q || (p.full_name + ' ' + p.grade).includes(q));
+    const list = (all || []).filter((p) => !q || (p.full_name + ' ' + gradeLabel(p)).includes(q));
     $('#plist').innerHTML = list.length
-      ? list.map((p) => `<div class="player-row">${avatar(p, 44)}<div class="pr-name"><b>${esc(p.full_name)}</b><span>כיתה ${esc(p.grade)}</span></div>
+      ? list.map((p) => `<div class="player-row">${avatar(p, 44)}<div class="pr-name"><b>${esc(p.full_name)}</b><span>${esc(gradeLabel(p))}</span></div>
           ${waiting.has(p.id) ? `<button class="btn small" data-cancel="${p.id}">ממתין לתשובה · ביטול</button>` : `<button class="btn small primary" data-ch="${p.id}">אתגר</button>`}</div>`).join('')
       : '<p class="muted">לא נמצאו שחקנים.</p>';
     hydrateAvatars($('#plist'));
@@ -90,7 +90,7 @@ async function showIncoming() {
   const n = await names(list.map((c) => c.from_id));
   dock.innerHTML = list
     .map((c) => `<div class="challenge" data-id="${c.id}">${avatar(n[c.from_id], 40)}
-      <div><b>${esc(n[c.from_id].full_name)}</b> מזמין/ה אותך לדו־קרב<div class="small">${tcLabel(c.base_seconds, c.increment_seconds)} · כיתה ${esc(n[c.from_id].grade)}</div></div>
+      <div><b>${esc(n[c.from_id].full_name)}</b> מזמין/ה אותך לדו־קרב<div class="small">${tcLabel(c.base_seconds, c.increment_seconds)} · ${esc(gradeLabel(n[c.from_id]))}</div></div>
       <div class="row"><button class="btn small green" data-yes="${c.id}">לשחק</button><button class="btn small" data-no="${c.id}">לא עכשיו</button></div></div>`)
     .join('');
   dock.hidden = false;

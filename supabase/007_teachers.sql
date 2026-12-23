@@ -1,0 +1,3 @@
+-- Teachers (applied live as migration "teachers"): profiles.role and players.role
+-- ('student' | 'teacher'); grade and teacher may be empty for a teacher;
+-- public.admin_set_role(p_user, p_role) lets the organiser mark a teacher.
