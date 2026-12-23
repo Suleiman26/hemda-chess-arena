@@ -3,7 +3,7 @@
 // follows the server through a live subscription (with a slow poll as a backup).
 import { Chess } from 'chess.js';
 import { Chessground } from '@lichess-org/chessground';
-import { analyseGame, KINDS, ORDER, evalText } from './analysis.js';
+import { analyseGame, savedReview, KINDS, ORDER, evalText } from './analysis.js';
 import { sb, state, esc, $, toast, names, serverNow, fmtClock, termHe, tc, onLeave, syncClock, avatar, hydrateAvatars, flame } from './core.js';
 
 function legalDests(chess) {
@@ -128,7 +128,8 @@ export async function mountGame(host, gameId, opts = {}) {
     const r = +m.uci[3] - 1;
     const x = view === 'w' ? f : 7 - f;
     const y = view === 'w' ? 7 - r : r;
-    layer.innerHTML = `<i class="mk big ${m.kind}" style="left:calc(${(x + 1) * 12.5}% - 15px);top:calc(${y * 12.5}% - 9px)">${KINDS[m.kind].sym}</i>`;
+    const tint = ['brilliant', 'mistake', 'blunder'].includes(m.kind) ? `<div class="sq-tint ${m.kind}" style="left:${x * 12.5}%;top:${y * 12.5}%"></div>` : '';
+    layer.innerHTML = `${tint}<i class="mk big ${m.kind}" style="left:calc(${(x + 1) * 12.5}% - 18px);top:calc(${y * 12.5}% - 10px)">${KINDS[m.kind].sym}</i>`;
     if (['inaccuracy', 'mistake', 'blunder'].includes(m.kind) && m.best) cg.setAutoShapes([{ orig: m.best.slice(0, 2), dest: m.best.slice(2, 4), brush: 'green' }]);
     if (line)
       line.innerHTML = `<i class="mk ${m.kind}">${KINDS[m.kind].sym}</i> <b>${esc(m.san)}</b> ${KINDS[m.kind].he}: ${KINDS[m.kind].desc}.
@@ -197,7 +198,7 @@ export async function mountGame(host, gameId, opts = {}) {
     const over = g.status !== 'active';
     const cur = shown == null ? sans.length : shown;
     const badge = (k) => (review && review.moves[k] ? `<i class="mk ${review.moves[k].kind}" title="${KINDS[review.moves[k].kind].he}">${KINDS[review.moves[k].kind].sym}</i>` : '');
-    const cell = (k) => (sans[k] ? `<span class="m${over ? ' pick' : ''}${over && cur === k + 1 ? ' on' : ''}" data-i="${k + 1}">${esc(sans[k])}${badge(k)}</span>` : '<span class="m"></span>');
+    const cell = (k) => (sans[k] ? `<span class="m${over ? ' pick' : ''}${review && review.moves[k] ? ' k-' + review.moves[k].kind : ''}${over && cur === k + 1 ? ' on' : ''}" data-i="${k + 1}">${esc(sans[k])}${badge(k)}</span>` : '<span class="m"></span>');
     let html = '';
     for (let i = 0; i < sans.length; i += 2) html += `<div><span class="n">${i / 2 + 1}.</span>${cell(i)}${cell(i + 1)}</div>`;
     const box = $('#moves', host);
@@ -418,6 +419,14 @@ export async function mountGame(host, gameId, opts = {}) {
     showPly(to);
   });
   renderPlayers();
+  // a finished game that someone already reviewed shows the shared review right away
+  if (g.status === 'finished' && g.san_moves.length >= 2)
+    savedReview(g.id, g.san_moves).then((r) => {
+      if (r && !review) {
+        review = r;
+        renderReview();
+      }
+    }).catch(() => {});
   syncBoard();
   renderStatus();
   tickClocks();

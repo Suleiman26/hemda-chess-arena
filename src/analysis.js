@@ -3,9 +3,14 @@
 // points, from the engine's evaluation), and a good piece sacrifice that is the
 // best or nearly best move is "brilliant".
 import { Chess } from 'chess.js';
+import { sb } from './core.js';
 
 const ENGINE_URL = 'engine/stockfish-19-lite-single.js';
-const VERSION = 1;
+const VERSION = 2;
+// Same answer on every phone and computer: a fixed search depth, one thread,
+// and an emptied hash before every position (never a time limit, which gives
+// a slow phone a shallower search than a fast laptop).
+const DEPTH = 13;
 
 export const KINDS = {
   brilliant: { he: 'מבריק', sym: '!!', desc: 'הקרבה טובה: מוותרים על כלי ומקבלים יותר' },
@@ -24,7 +29,12 @@ class Engine {
     this.queue = Promise.resolve();
     this.listener = null;
     this.w.onmessage = (e) => this.listener && this.listener(String(e.data));
-    this.ready = this.cmd('uci', (l) => l === 'uciok').then(() => this.cmd('isready', (l) => l === 'readyok'));
+    this.ready = this.cmd('uci', (l) => l === 'uciok')
+      .then(() => {
+        this.w.postMessage('setoption name Threads value 1');
+        this.w.postMessage('setoption name Hash value 16');
+        return this.cmd('isready', (l) => l === 'readyok');
+      });
   }
   cmd(text, done) {
     return new Promise((resolve) => {
@@ -38,9 +48,14 @@ class Engine {
     });
   }
   // evaluation of a position, from the side to move: { cp | mate, best, pv }
-  evaluate(fen, ms) {
+  evaluate(fen) {
     this.queue = this.queue.then(() =>
-      this.ready.then(
+      this.ready
+        .then(() => {
+          this.w.postMessage('ucinewgame');
+          return this.cmd('isready', (l) => l === 'readyok');
+        })
+        .then(
         () =>
           new Promise((resolve) => {
             let last = {};
@@ -55,7 +70,7 @@ class Engine {
               }
             };
             this.w.postMessage('position fen ' + fen);
-            this.w.postMessage('go movetime ' + ms);
+            this.w.postMessage('go depth ' + DEPTH);
           }),
       ),
     );
@@ -118,12 +133,23 @@ function isSacrifice(fenBefore, uci, pvAfter, mover) {
 // per-move accuracy from the loss of winning chances (in %), averaged per player
 const moveAccuracy = (lossPct) => Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * lossPct) - 3.1669));
 
-export async function analyseGame(gameId, sans, onProgress, ms = 350) {
-  const key = `an:${VERSION}:${gameId}`;
-  try {
-    const cached = JSON.parse(localStorage.getItem(key) || 'null');
-    if (cached && cached.moves.length === sans.length) return cached;
-  } catch (e) {}
+// The review saved for this game, if someone already ran it (everyone sees that one).
+export async function savedReview(gameId, sans) {
+  const { data } = await sb.from('game_reviews').select('version, data').eq('game_id', gameId).maybeSingle();
+  return data && data.version >= VERSION && data.data.moves.length === sans.length ? data.data : null;
+}
+
+export async function analyseGame(gameId, sans, onProgress) {
+  const shared = await savedReview(gameId, sans);
+  if (shared) return shared;
+  const result = await runAnalysis(sans, onProgress);
+  // keep the first one saved; if another player beat us to it, show theirs
+  const { data, error } = await sb.rpc('save_review', { p_game: gameId, p_version: VERSION, p_data: result });
+  if (error) console.warn('review not saved', error.message);
+  return data && data.moves ? data : result;
+}
+
+async function runAnalysis(sans, onProgress) {
 
   const chess = new Chess();
   const fens = [chess.fen()];
@@ -139,7 +165,7 @@ export async function analyseGame(gameId, sans, onProgress, ms = 350) {
     for (let i = 0; i < fens.length; i++) {
       const c = new Chess(fens[i]);
       let ev = { cp: 0, mate: null, best: null, pv: [] };
-      if (!c.isGameOver()) ev = await eng.evaluate(fens[i], ms);
+      if (!c.isGameOver()) ev = await eng.evaluate(fens[i]);
       const sign = c.turn() === 'w' ? 1 : -1;
       // after checkmate the side to move has lost
       if (c.isCheckmate()) evals.push({ cp: null, mate: c.turn() === 'w' ? -1 : 1, best: null, pv: [] });
@@ -175,9 +201,6 @@ export async function analyseGame(gameId, sans, onProgress, ms = 350) {
   const avg = (a) => (a.length ? Math.round((a.reduce((s, x) => s + x, 0) / a.length) * 10) / 10 : null);
   const count = (c) => Object.fromEntries(ORDER.map((k) => [k, moves.filter((m, i) => (i % 2 === 0 ? 'w' : 'b') === c && m.kind === k).length]));
   const result = { moves, accuracy: { w: avg(acc.w), b: avg(acc.b) }, counts: { w: count('w'), b: count('b') }, start: evals[0] };
-  try {
-    localStorage.setItem(key, JSON.stringify(result));
-  } catch (e) {}
   return result;
 }
 

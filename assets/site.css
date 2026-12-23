@@ -246,17 +246,33 @@ pre.pgn { white-space: pre-wrap; direction: ltr; text-align: left; background: #
 .track-opt { display: inline-flex; align-items: center; gap: 6px; margin: 6px 12px 0 0; color: var(--text); font-size: 15px; cursor: pointer; }
 .track-opt input:disabled + span { opacity: .45; }
 
-/* ---------- game review marks: our own diamond tags ---------- */
+/* ---------- game review marks: round badges; brilliant glows, blunders ring red ---------- */
 .sq-layer { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
-.mk { display: inline-grid; place-items: center; width: 17px; height: 17px; margin-inline-start: 4px; font: 800 10px/1 Arial, sans-serif; font-style: normal; color: #fff;
-  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); vertical-align: -3px; letter-spacing: -.5px; }
-.mk.big { position: absolute; width: 30px; height: 30px; font-size: 14px; margin: 0; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .5)); }
-.mk.brilliant { background: linear-gradient(135deg, #22d3ee, #6366f1); }
+.sq-tint { position: absolute; width: 12.5%; height: 12.5%; }
+.sq-tint.brilliant { background: rgba(34, 211, 238, .38); }
+.sq-tint.mistake { background: rgba(249, 115, 22, .32); }
+.sq-tint.blunder { background: rgba(230, 30, 30, .55); }
+.mk { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; margin-inline-start: 4px; vertical-align: -4px;
+  font: 900 10px/1 Arial, sans-serif; font-style: normal; color: #fff; letter-spacing: -.6px; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .22); }
+.mk.big { position: absolute; width: 32px; height: 32px; font-size: 15px; margin: 0; box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .22), 0 3px 8px rgba(0, 0, 0, .55); }
 .mk.best { background: #2fa36b; }
-.mk.good { background: #7c9a6d; }
-.mk.inaccuracy { background: #d9a520; color: #1b1405; }
-.mk.mistake { background: #e8742c; }
-.mk.blunder { background: #d93a33; }
+.mk.good { background: #6f8f63; }
+.mk.inaccuracy { background: #f2c230; color: #2b1d00; }
+.mk.mistake { background: radial-gradient(circle at 35% 30%, #ffb46b, #f07a1c 60%); box-shadow: 0 0 0 1.5px #1a1206, 0 0 0 3px #f07a1c; }
+.mk.blunder { background: radial-gradient(circle at 35% 30%, #ff8a80, #d61f1f 62%); box-shadow: 0 0 0 1.5px #1a0707, 0 0 0 3px #ff4d4d; }
+.mk.brilliant { color: #fff; text-shadow: 0 1px 2px rgba(30, 27, 75, .7);
+  background: radial-gradient(circle at 32% 28%, #e0fbff, #38d6f0 34%, #6d5cf5 82%);
+  box-shadow: 0 0 0 1.5px rgba(224, 251, 255, .85), 0 0 10px 2px rgba(56, 214, 240, .55); }
+.mk.big.mistake { box-shadow: 0 0 0 2px #1a1206, 0 0 0 4px #f07a1c, 0 3px 8px rgba(0, 0, 0, .5); }
+.mk.big.blunder { box-shadow: 0 0 0 2px #1a0707, 0 0 0 4px #ff4d4d, 0 3px 10px rgba(214, 31, 31, .6); animation: mk-pop .35s ease-out; }
+.mk.big.brilliant { box-shadow: 0 0 0 2px rgba(224, 251, 255, .9), 0 0 18px 6px rgba(56, 214, 240, .55); animation: mk-pop .35s ease-out, mk-glow 1.8s ease-in-out infinite alternate; }
+@keyframes mk-pop { from { transform: scale(.4); } 70% { transform: scale(1.15); } to { transform: scale(1); } }
+@keyframes mk-glow { from { filter: brightness(1); } to { filter: brightness(1.25); } }
+@media (prefers-reduced-motion: reduce) { .mk.big { animation: none !important; } }
+/* the move list: brilliant and blunder moves stand out by themselves */
+.moves .m.k-brilliant { color: #67e8f9; font-weight: 800; }
+.moves .m.k-blunder { color: #ff7a72; font-weight: 800; }
+.moves .m.k-mistake { color: #ffad66; }
 .review-btn { width: 100%; background: linear-gradient(90deg, #1f3a5c, #2a2f5e); border-color: #3c4f86; font-size: 16px; padding: 12px; }
 .review-card { background: var(--panel); border: 1px solid #3c4f86; border-radius: 14px; padding: 14px; }
 .progress { height: 8px; border-radius: 6px; background: #0b1220; overflow: hidden; margin: 10px 0 6px; }
@@ -298,3 +314,4 @@ body.in-game #dock { display: none; }
 }
 .replay[hidden] { display: none; }
 @media (max-width: 600px) { body.in-game .rules { display: none; } }
+.moves .m.on[class*="k-"] { color: #17130a; }
