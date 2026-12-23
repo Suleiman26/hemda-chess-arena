@@ -97,6 +97,15 @@ export async function profileScreen() {
           </dl>
           <p class="muted small">צריך לתקן פרט? פנו למארגן התחרות.</p>
         </div>
+        <div class="card"><h2>שינוי סיסמה</h2>
+          <form id="pw-form">
+            <label for="pw1">סיסמה חדשה (לפחות 8 תווים)</label>
+            <input type="password" id="pw1" minlength="8" autocomplete="new-password" required>
+            <label for="pw2">שוב את הסיסמה החדשה</label>
+            <input type="password" id="pw2" minlength="8" autocomplete="new-password" required>
+            <button class="btn primary wide" type="submit">שמירת הסיסמה</button>
+          </form>
+        </div>
       </div>
     </section>`);
   hydrateAvatars();
@@ -121,6 +130,16 @@ export async function profileScreen() {
       console.error(err);
       toast('העלאת התמונה נכשלה. נסו תמונה אחרת (JPG או PNG).', true);
     }
+  };
+  $('#pw-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const a = $('#pw1').value, b = $('#pw2').value;
+    if (a.length < 8) return toast('הסיסמה צריכה לפחות 8 תווים', true);
+    if (a !== b) return toast('שתי הסיסמאות לא זהות', true);
+    const { error } = await sb.auth.updateUser({ password: a });
+    if (error) return toast(/different/i.test(error.message) ? 'זו כבר הסיסמה הנוכחית שלך' : 'שמירת הסיסמה נכשלה. נסו שוב.', true);
+    e.target.reset();
+    toast('הסיסמה נשמרה ✓');
   };
   const del = $('#pic-del');
   if (del)
